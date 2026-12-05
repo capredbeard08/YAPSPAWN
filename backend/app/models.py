@@ -49,9 +49,17 @@ class VideoJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
-
 class WorkerPresence(Base):
     __tablename__ = "worker_presence"
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+class YouTubeConnection(Base):
+    __tablename__ = "youtube_connections"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    channel_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    channel_title: Mapped[str] = mapped_column(String(255))
+    encrypted_credentials: Mapped[str] = mapped_column(Text)
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
