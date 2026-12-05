@@ -238,3 +238,12 @@ def test_srt_generation_sorts_and_clips_timestamped_captions(tmp_path):
     assert content.index("First caption") < content.index("Second")
     assert "00:00:09,000 --> 00:00:10,000" in content
     assert "Invalid" not in content
+
+
+
+def test_discovery_catalog_covers_multiple_game_categories():
+    terms = " ".join(discovery.DISCOVERY_TERMS).lower()
+    for game in ("fortnite", "minecraft", "valorant", "call of duty", "ea sports fc",
+                 "roblox", "apex legends", "rocket league", "counter-strike", "overwatch",
+                 "rainbow six", "pubg", "horror", "racing"):
+        assert game in terms
