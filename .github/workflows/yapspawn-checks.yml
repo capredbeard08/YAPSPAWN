@@ -1,7 +1,7 @@
 name: YAPSPAWN checks
 
 concurrency:
-  group: yapspawn-checks-\${{ github.ref }}
+  group: yapspawn-checks-${{ github.ref }}
   cancel-in-progress: true
 
 on:
