@@ -14,7 +14,7 @@
 ## Processing flow
 
 1. Register or discover creators.
-2. Monitor YouTube RSS feeds on a scheduled worker loop; other platforms require provider integrations.
+2. Monitor YouTube RSS and Twitch archived VODs on scheduled worker loops; Kick creator monitoring remains a future provider integration.
 3. Queue newly discovered or manually submitted source URLs.
 4. Worker acquires source media using yt-dlp.
 5. Activity analyzer ranks candidate moments using audio energy and scene-change density.
