@@ -13,11 +13,11 @@ Phone-operated creator intelligence and remote clipping platform. The Android PW
 - FFmpeg vertical clip rendering from the highest-ranked candidate.
 - Optional OpenAI-compatible caption packaging with deterministic fallback.
 - Neon S3-compatible object-storage upload with short-lived signed playback URLs.
-- Postiz Public API adapter: list connected channels, import finished clip media from its signed URL, save drafts, schedule or publish immediately. Requires a Postiz API key and connected social channels.
+- First-party YouTube publishing API: Google OAuth channel connection, encrypted refresh-token storage, resumable video uploads, privacy controls, scheduled publication and upload-processing status. Requires a Google Cloud OAuth client and YouTube Data API v3 enabled.
 
 ## Still requiring external configuration or validation
 
-- Postiz cannot publish until a Postiz instance/API key and at least one social channel are connected.
+- YouTube publishing requires a Google Cloud OAuth client, YouTube Data API v3 enabled, a configured callback URL, and the encryption/state secrets below. Real channel authorization and an end-to-end upload remain release-gate tests.
 - YouTube creator search/automatic discovery requires a YouTube Data API key. Scheduled upload monitoring currently supports YouTube RSS; Twitch and Kick creators can be registered manually, but their ongoing discovery/monitoring providers are not wired yet.
 - Captions and speech-aware ranking use optional OpenAI-compatible chat/transcription endpoints. Without those credentials, the system falls back to activity ranking and deterministic captions.
 - The clip ranker is not a gaming-semantic AI. It scores audio energy and scene-change density; a human must review the result. A real gameplay-event model requires a chosen model/provider and representative evaluation set.
@@ -37,12 +37,14 @@ Set Vercel Production environment variables before production activation:
 - `DATABASE_URL`
 - `YAPSPAWN_API_URL`
 - `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_S3_BUCKET`
-- `POSTIZ_API_KEY` when ready to connect Postiz
+- `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REDIRECT_URI` (for example `https://YOUR_API_HOST/v1/youtube/oauth/callback`)
+- `YOUTUBE_OAUTH_STATE_SECRET` (long random secret)
+- `YOUTUBE_TOKEN_ENCRYPTION_KEY` (generate once with `Fernet.generate_key()`; keep stable or stored tokens cannot be decrypted)
 
 Optional:
 - `YOUTUBE_API_KEY` and/or `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`
 - `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `TRANSCRIPTION_BASE_URL`, `TRANSCRIPTION_API_KEY`, `TRANSCRIPTION_MODEL`
-- `POSTIZ_BASE_URL` (defaults to `https://api.postiz.com/public/v1`; set a self-hosted Public API URL to override)
+
 
 Keep all secrets in Vercel environment variables, never in Git.
 
@@ -67,3 +69,16 @@ YouTube may block cloud-hosted yt-dlp requests with a bot check. YAPSPAWN suppor
 4. Redeploy the worker so the new environment is loaded. Refresh the cookie export if YouTube rejects it.
 
 The worker writes the cookie file into a private temporary directory with owner-only permissions and deletes it when the job finishes. Cookies are used only for YouTube URLs, never Twitch/Kick/Facebook. Treat the export like a password and revoke the browser session if it is exposed. This support does not bypass video privacy, age, region, or account-permission restrictions.
+
+
+## First-party YouTube publishing
+
+1. In Google Cloud Console, create an OAuth 2.0 **Web application** client and enable YouTube Data API v3.
+2. Add the exact `YOUTUBE_OAUTH_REDIRECT_URI` as an authorized redirect URI on that client.
+3. Configure the five `YOUTUBE_OAUTH_*` / `YOUTUBE_TOKEN_ENCRYPTION_KEY` environment variables above. Generate the Fernet key locally with Python's `Fernet.generate_key()`; never commit it or paste it into chat.
+4. Call `GET /v1/youtube/connect` with the YAPSPAWN app token, open the returned `authorization_url`, and grant the `youtube.upload` permission.
+5. The callback stores the refresh token encrypted in PostgreSQL. List connected channels with `GET /v1/youtube/connections`.
+6. Publish a completed stored clip with `POST /v1/jobs/{job_id}/publish/youtube`, passing `channel_id`, optional title/description/tags, and either a privacy status or a future ISO-8601 `publish_at` value. Scheduled uploads are created as private videos with YouTube's `publishAt` field.
+7. Check processing with `GET /v1/youtube/videos/{video_id}/status?channel_id=...`.
+
+Uploads use YouTube's resumable upload client. A successful API upload is not the same as a fully processed or publicly viewable video; check processing status before treating publication as complete. YouTube API projects can be subject to verification and quota restrictions. No Postiz service or API key is required.
