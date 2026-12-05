@@ -768,7 +768,7 @@ class _DashboardState extends State<Dashboard> {
         color: const Color(0xFFFFF0F0),
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: Text(message, style: const TextStyle(color: Colors.red)),
+          child: Text(message, style: const TextStyle(color: Color(0xFFFF765E))),
         ),
       );
 
@@ -779,8 +779,8 @@ class _DashboardState extends State<Dashboard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('YAPSPAWN', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 2)),
-              Text('Creator intelligence & clipping',
-                  style: TextStyle(fontSize: 11, color: Colors.black54, letterSpacing: 0)),
+              Text('CREATOR STUDIO',
+                  style: TextStyle(fontSize: 10, color: Color(0xFF9A9DA8), letterSpacing: 1.4)),
             ],
           ),
           actions: [
@@ -789,18 +789,33 @@ class _DashboardState extends State<Dashboard> {
           ],
         ),
         body: loading && overview.isEmpty
-            ? const Center(child: CircularProgressIndicator())
+            ? const Center(child: CircularProgressIndicator(color: Color(0xFFB8FF00)))
             : IndexedStack(
                 index: tab,
-                children: [overviewPage(), creatorsPage(), jobsPage()],
+                children: [
+                  overviewPage(),
+                  AnalyticsPage(jobs: jobs, creators: creators),
+                  creatorsPage(),
+                  jobsPage(),
+                  PublishingPage(
+                    jobs: jobs,
+                    onReview: (job) => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => ClipReviewScreen(apiBase: apiBase, token: widget.token, job: job),
+                    )),
+                  ),
+                ],
               ),
         bottomNavigationBar: NavigationBar(
+          backgroundColor: const Color(0xFF17191F),
+          indicatorColor: const Color(0xFFB8FF00).withOpacity(.16),
           selectedIndex: tab,
           onDestinationSelected: (value) => setState(() => tab = value),
           destinations: const [
-            NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Overview'),
-            NavigationDestination(icon: Icon(Icons.people_outline), label: 'Creators'),
-            NavigationDestination(icon: Icon(Icons.movie_creation_outlined), label: 'Clips'),
+            NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
+            NavigationDestination(icon: Icon(Icons.query_stats_outlined), selectedIcon: Icon(Icons.query_stats_rounded), label: 'Analytics'),
+            NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people_rounded), label: 'Creators'),
+            NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library_rounded), label: 'Content'),
+            NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded), label: 'Publish'),
           ],
         ),
       );
