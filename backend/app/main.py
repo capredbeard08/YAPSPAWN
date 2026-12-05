@@ -1,5 +1,6 @@
 import secrets
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from sqlalchemy import select
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import engine, get_session
 from app.models import Base, Creator, JobStatus, VideoJob
-from app.schemas import CreatorCreate, CreatorRead, JobCreate, JobRead, WorkerClaim, WorkerJob
+from app.schemas import CreatorCreate, CreatorRead, JobCreate, JobRead, WorkerClaim, WorkerComplete, WorkerFail, WorkerJob
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
 
@@ -33,17 +34,24 @@ async def ready(session: AsyncSession = Depends(get_session)) -> dict[str, str]:
 
 @app.post("/v1/creators", response_model=CreatorRead, status_code=status.HTTP_201_CREATED)
 async def create_creator(payload: CreatorCreate, session: AsyncSession = Depends(get_session)):
-    existing = await session.scalar(
-        select(Creator).where(
-            Creator.platform == payload.platform,
-            Creator.platform_creator_id == payload.platform_creator_id,
-        )
-    )
+    existing = await session.scalar(select(Creator).where(
+        Creator.platform == payload.platform,
+        Creator.platform_creator_id == payload.platform_creator_id,
+    ))
     if existing:
         raise HTTPException(status_code=409, detail="Creator already exists")
-    creator = Creator(**payload.model_dump())
+    creator = Creator(
+        platform=payload.platform,
+        platform_creator_id=payload.platform_creator_id,
+        display_name=payload.display_name,
+        profile_url=str(payload.profile_url),
+    )
     session.add(creator)
-    await session.commit()
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
     await session.refresh(creator)
     return creator
 
@@ -56,7 +64,12 @@ async def list_creators(session: AsyncSession = Depends(get_session)):
 
 @app.post("/v1/jobs", response_model=JobRead, status_code=status.HTTP_201_CREATED)
 async def create_job(payload: JobCreate, session: AsyncSession = Depends(get_session)):
-    job = VideoJob(**payload.model_dump(mode="json"))
+    job = VideoJob(
+        creator_id=payload.creator_id,
+        source_platform=payload.source_platform,
+        source_url=str(payload.source_url),
+        source_video_id=payload.source_video_id,
+    )
     session.add(job)
     await session.commit()
     await session.refresh(job)
@@ -78,7 +91,6 @@ async def require_worker(x_worker_token: str | None = Header(default=None)) -> N
 @app.post("/v1/worker/claim", response_model=WorkerJob | None, dependencies=[Depends(require_worker)])
 async def claim_job(payload: WorkerClaim, session: AsyncSession = Depends(get_session)):
     now = datetime.now(timezone.utc)
-    # PostgreSQL row locking prevents two workers from claiming the same queued job.
     query = (
         select(VideoJob)
         .where(
@@ -97,10 +109,34 @@ async def claim_job(payload: WorkerClaim, session: AsyncSession = Depends(get_se
     job.lease_expires_at = now + timedelta(seconds=settings.job_lease_seconds)
     job.attempts += 1
     await session.commit()
-    return WorkerJob(
-        id=job.id,
-        source_platform=job.source_platform,
-        source_url=job.source_url,
-        source_video_id=job.source_video_id,
-        attempts=job.attempts,
-    )
+    return WorkerJob(id=job.id, source_platform=job.source_platform, source_url=job.source_url, source_video_id=job.source_video_id, attempts=job.attempts)
+
+
+@app.post("/v1/worker/{job_id}/complete", response_model=JobRead, dependencies=[Depends(require_worker)])
+async def complete_job(job_id: UUID, payload: WorkerComplete, x_worker_id: str = Header(), session: AsyncSession = Depends(get_session)):
+    job = await session.get(VideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status != JobStatus.processing or job.worker_id != x_worker_id:
+        raise HTTPException(status_code=409, detail="Job is not leased to this worker")
+    job.status = JobStatus.completed
+    job.output_url = str(payload.output_url)
+    job.lease_expires_at = None
+    await session.commit()
+    await session.refresh(job)
+    return job
+
+
+@app.post("/v1/worker/{job_id}/fail", response_model=JobRead, dependencies=[Depends(require_worker)])
+async def fail_job(job_id: UUID, payload: WorkerFail, x_worker_id: str = Header(), session: AsyncSession = Depends(get_session)):
+    job = await session.get(VideoJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status != JobStatus.processing or job.worker_id != x_worker_id:
+        raise HTTPException(status_code=409, detail="Job is not leased to this worker")
+    job.status = JobStatus.failed
+    job.failure_reason = payload.reason[:4000]
+    job.lease_expires_at = None
+    await session.commit()
+    await session.refresh(job)
+    return job
