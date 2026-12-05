@@ -30,9 +30,9 @@ class YtDlpAdapter:
         if parsed.username or parsed.password:
             raise AcquisitionError("Credentials embedded in source URLs are not accepted")
         host = (parsed.hostname or "").lower().rstrip(".")
-        allowed = ("youtube.com", "youtu.be", "twitch.tv", "kick.com")
+        allowed = ("youtube.com", "youtu.be", "twitch.tv", "kick.com", "facebook.com", "fb.watch")
         if not any(host == domain or host.endswith("." + domain) for domain in allowed):
-            raise AcquisitionError("Only YouTube, Twitch and Kick video URLs are supported")
+            raise AcquisitionError("Only YouTube, Twitch, Kick and Facebook video URLs are supported")
         return url
 
     async def _run(self, *args: str) -> str:
