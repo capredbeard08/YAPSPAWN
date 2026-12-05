@@ -135,3 +135,58 @@ def test_creator_discovery_returns_empty_without_credentials(monkeypatch):
     monkeypatch.setattr(discovery.settings, "twitch_client_id", "")
     monkeypatch.setattr(discovery.settings, "twitch_client_secret", "")
     assert asyncio.run(discovery.discover_many()) == []
+
+
+def test_twitch_discovery_normalizes_channel_results(monkeypatch):
+    from app.adapters import twitch
+    async def fake_request(path, params):
+        assert path == "search/channels"
+        assert params["query"] == "variety gaming"
+        return {"data": [
+            {"id": "123", "broadcaster_login": "playerone", "display_name": "Player One", "title": "Ranked", "is_live": True},
+            {"id": "", "broadcaster_login": "", "display_name": "Invalid"},
+        ]}
+    monkeypatch.setattr(twitch, "_request", fake_request)
+    rows = asyncio.run(twitch.search_twitch_channels("variety gaming"))
+    assert len(rows) == 1
+    assert rows[0]["platform_creator_id"] == "123"
+    assert rows[0]["channels"]["twitch"] == "https://www.twitch.tv/playerone"
+    assert rows[0]["metadata_json"]["live"]["viewers"] == 0
+
+
+def test_twitch_vod_listing_returns_data_only(monkeypatch):
+    from app.adapters import twitch
+    async def fake_request(path, params):
+        assert path == "videos"
+        assert params["user_id"] == "123"
+        return {"data": [{"id": "vod-1", "url": "https://www.twitch.tv/videos/vod-1"}]}
+    monkeypatch.setattr(twitch, "_request", fake_request)
+    assert asyncio.run(twitch.list_twitch_videos("123"))[0]["id"] == "vod-1"
+
+
+def test_acquisition_download_requires_output_and_returns_file(tmp_path, monkeypatch):
+    from app.adapters.acquisition import YtDlpAdapter
+    adapter = YtDlpAdapter(tmp_path)
+    async def fake_run(*args):
+        output_template = args[args.index("-o") + 1]
+        output_path = Path(output_template.replace("%(ext)s", "mp4"))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"fixture-video")
+        return ""
+    monkeypatch.setattr(adapter, "_run", fake_run)
+    result = asyncio.run(adapter.download("https://www.youtube.com/watch?v=fixture", "12345678-1234"))
+    assert Path(result["path"]).read_bytes() == b"fixture-video"
+    assert result["bytes"] == len(b"fixture-video")
+
+
+def test_storage_playback_url_uses_private_signed_get(monkeypatch):
+    from app import storage
+    class FakeStorage:
+        def generate_presigned_url(self, operation, *, Params, ExpiresIn):
+            assert operation == "get_object"
+            assert Params == {"Bucket": "fixture-bucket", "Key": "clips/job/clip.mp4"}
+            assert ExpiresIn == 900
+            return "https://storage.example/signed"
+    monkeypatch.setattr(storage, "storage_client", lambda: FakeStorage())
+    monkeypatch.setattr(storage.settings, "aws_s3_bucket", "fixture-bucket")
+    assert storage.create_playback_url("clips/job/clip.mp4", 900) == "https://storage.example/signed"
