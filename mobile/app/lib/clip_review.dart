@@ -171,7 +171,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
                   maxLines: 3,
                   decoration: const InputDecoration(
                     labelText: 'Postiz platform settings (JSON)',
-                    helperText: 'Use the settings required by the selected social platform.',
+                    helperText: 'Existing channel settings are reused when available; otherwise enter the settings required by your social platform.',
                     alignLabelWithHint: true,
                   ),
                 ),
@@ -209,8 +209,13 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
                         return;
                       }
                       final settingsById = <String, dynamic>{};
-                      for (final id in selected) {
-                        settingsById[id] = parsedSettings;
+                      for (final channel in integrations) {
+                        final id = (channel['id'] ?? '').toString();
+                        if (!selected.contains(id)) continue;
+                        final existingSettings = channel['settings'];
+                        settingsById[id] = existingSettings is Map && existingSettings.isNotEmpty
+                            ? existingSettings
+                            : parsedSettings;
                       }
                       try {
                         await api('/v1/jobs/${widget.job['id']}/publish', body: {
