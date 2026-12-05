@@ -36,7 +36,8 @@ def creator_out(c):
     return {"id":str(c.id),"platform":c.platform,"platform_creator_id":c.platform_creator_id,
         "display_name":c.display_name,"profile_url":c.profile_url,"channels":c.channels or {},
         "metadata_json":c.metadata_json or {},"status":c.status,"monitor_enabled":c.monitor_enabled,
-        "created_at":c.created_at.isoformat(),"score":creator_score({"metadata_json":c.metadata_json or {}})}
+        "created_at":c.created_at.isoformat(),"score":creator_score({"metadata_json":c.metadata_json or {}}),
+        "monitor_supported":c.platform=="youtube" and c.platform_creator_id.startswith("UC")}
 
 def job_out(j):
     return {"id":str(j.id),"creator_id":str(j.creator_id) if j.creator_id else None,
@@ -120,6 +121,8 @@ async def discovery_import(payload:DiscoveryCandidate,session:AsyncSession=Depen
 async def follow_creator(creator_id:UUID,record:bool=True,session:AsyncSession=Depends(get_session)):
     creator=await session.get(Creator,creator_id)
     if not creator: raise HTTPException(404,"Creator not found")
+    if record and not (creator.platform=="youtube" and creator.platform_creator_id.startswith("UC")):
+        raise HTTPException(400,"Automated monitoring currently supports YouTube channel IDs only")
     creator.monitor_enabled=record
     await session.commit()
     return {"creator":creator_out(creator),"monitoring":creator.monitor_enabled}
