@@ -14,7 +14,7 @@ from google.auth.transport.requests import Request
 
 from app.config import settings
 
-YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+YOUTUBE_SCOPES = [\n    "https://www.googleapis.com/auth/youtube.upload",\n    "https://www.googleapis.com/auth/youtube.readonly",\n]
 
 
 class YouTubeConfigurationError(RuntimeError):
@@ -41,7 +41,7 @@ def decrypt_credentials(ciphertext: str):
         raw = _fernet().decrypt(ciphertext.encode()).decode()
     except (InvalidToken, ValueError) as exc:
         raise YouTubeConfigurationError("Stored YouTube credentials could not be decrypted") from exc
-    return Credentials.from_authorized_user_info(json.loads(raw), [YOUTUBE_SCOPE])
+    return Credentials.from_authorized_user_info(json.loads(raw), YOUTUBE_SCOPES)
 
 
 def oauth_flow(state: str | None = None) -> Flow:
@@ -57,7 +57,7 @@ def oauth_flow(state: str | None = None) -> Flow:
             "redirect_uris": [settings.youtube_oauth_redirect_uri],
         }
     }
-    flow = Flow.from_client_config(config, scopes=[YOUTUBE_SCOPE], state=state)
+    flow = Flow.from_client_config(config, scopes=YOUTUBE_SCOPES, state=state)
     flow.redirect_uri = settings.youtube_oauth_redirect_uri
     return flow
 
