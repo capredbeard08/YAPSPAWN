@@ -39,3 +39,27 @@ def test_postiz_create_post_requires_provider_settings(monkeypatch):
         assert "Platform settings" in str(exc)
     else:
         raise AssertionError("Provider-specific settings must be required")
+
+
+def test_postiz_create_post_uses_uploaded_video_and_provider_settings(monkeypatch):
+    monkeypatch.setattr(settings, "postiz_api_key", "test-key")
+    monkeypatch.setattr(settings, "postiz_base_url", "https://postiz.example/public/v1")
+    captured = {}
+
+    def handler(request):
+        captured["payload"] = __import__("json").loads(request.content)
+        return httpx.Response(200, json={"id": "post-1"})
+
+    client = PostizClient(transport=httpx.MockTransport(handler))
+    result = asyncio.run(client.create_post(
+        ["channel-1"],
+        "A reviewed gaming clip",
+        {"id": "media-1", "path": "https://uploads.postiz.com/clip.mp4"},
+        post_type="draft",
+        platform_settings={"channel-1": {"__type": "x", "who_can_reply_post": "everyone"}},
+    ))
+    assert result["id"] == "post-1"
+    post = captured["payload"]["posts"][0]
+    assert post["integration"]["id"] == "channel-1"
+    assert post["settings"]["who_can_reply_post"] == "everyone"
+    assert post["value"][0]["image"][0]["path"] == "https://uploads.postiz.com/clip.mp4"
