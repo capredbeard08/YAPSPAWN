@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import signal
+import shutil
 import socket
 import uuid
 from pathlib import Path
@@ -117,9 +118,16 @@ async def process_job(api, job):
         selected_transcript = transcripts[selected_index]
         clip_start = max(0.0, selected.start_seconds)
         clip_length = max(1.0, selected.end_seconds - selected.start_seconds)
+        vertical_filter = (
+            "[0:v]split=2[bg][fg];"
+            "[bg]scale=720:1280:force_original_aspect_ratio=increase,"
+            "crop=720:1280,boxblur=20:10[bg];"
+            "[fg]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]"
+        )
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-y", "-ss", str(clip_start), "-i", str(source), "-t", str(clip_length),
-            "-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280",
+            "-filter_complex", vertical_filter, "-map", "[v]", "-map", "0:a?",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
@@ -163,6 +171,9 @@ async def process_job(api, job):
             await lease_task
         except asyncio.CancelledError:
             pass
+        # Source and rendered media have been uploaded; do not let long-lived
+        # workers accumulate private video files on their local disk.
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 async def run():
