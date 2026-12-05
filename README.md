@@ -19,7 +19,7 @@ Phone-operated creator intelligence and clipping control plane. It discovers cre
 5. Configure PeakCut's own AI provider. YAPSPAWN's optional model can remain unset.
 6. From repository root run: docker compose --env-file backend/.env -f backend/docker-compose.yml up --build.
 
-Open the server in Android Chrome, enter APP_TOKEN, then install from the browser menu.
+Open the server in Android Chrome, enter APP_TOKEN, then install from the browser menu. For a temporary HTTPS address without buying a domain, start the optional tunnel profile with docker compose --profile tunnel --env-file backend/.env -f backend/docker-compose.yml up --build; read the generated trycloudflare.com URL from the tunnel logs. Quick Tunnels are temporary and not a permanent production host.
 
 ## Operating boundary
 The phone is a control device, not a video worker. If PeakCut only runs inside Termux on the phone, a remote cloud worker cannot reach its localhost address. Put PeakCut and the worker on a shared reachable host/network before remote processing.
