@@ -54,7 +54,11 @@ def test_worker_processes_video_to_uploaded_vertical_clip(tmp_path, monkeypatch)
         uploaded["key"] = key
         return "https://storage.example/signed.mp4"
 
+    async def fake_transcription(source_path, start, duration):
+        return {"text": "That was a clutch play", "segments": [{"start": 0.2, "end": 1.4, "text": "That was a clutch play"}]}
+
     monkeypatch.setattr(worker, "YtDlpAdapter", FakeAcquisition)
+    monkeypatch.setattr(worker, "transcribe_candidate_result", fake_transcription)
     monkeypatch.setattr(worker, "upload_to_storage", fake_upload)
 
     api = FakeAPI()
@@ -68,6 +72,9 @@ def test_worker_processes_video_to_uploaded_vertical_clip(tmp_path, monkeypatch)
     assert complete is not None
     assert complete["output_url"] == "https://storage.example/signed.mp4"
     assert complete["result"]["candidate_count"] >= 1
+    assert complete["result"]["captions_burned_in"] is True
+    assert complete["result"]["caption_count"] == 1
+    assert complete["result"]["transcript"] == "That was a clutch play"
     assert complete["result"]["selection"].startswith("audio-energy+scene-change")
     assert uploaded["key"] == f"clips/{job_id}/yapspawn-clip.mp4"
     assert uploaded["path"].is_file()
