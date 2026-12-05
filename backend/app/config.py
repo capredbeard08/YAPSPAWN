@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     ai_model: str = ""
     media_storage_dir: str = "/data/media"
     ytdlp_executable: str = "yt-dlp"
+    youtube_cookies: str = ""
+    youtube_cookies_b64: str = ""
     acquisition_timeout_seconds: int = 1800
     postiz_base_url: str = "https://api.postiz.com/public/v1"
     postiz_api_key: str = ""
