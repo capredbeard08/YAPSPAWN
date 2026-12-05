@@ -28,7 +28,7 @@ async def import_rising_uploads():
                     checked+=1; video_id=entry.findtext(ATOM+"id","").split(":")[-1]
                     url=entry.findtext(ATOM+"link") or ""; title=entry.findtext(ATOM+"title","")
                     if not video_id or not url: continue
-                    if await session.scalar(select(VideoJob.id).where(VideoJob.source_video_id==video_id)): continue
+                    if await session.scalar(select(VideoJob.id).where(VideoJob.source_platform=="youtube",VideoJob.source_video_id==video_id)): continue
                     session.add(VideoJob(creator_id=creator.id,source_platform="youtube",source_url=url,source_video_id=video_id,metadata_json={"title":title,"discovered_by":"youtube-rss"})); imported+=1
         if settings.twitch_client_id and settings.twitch_client_secret:
             for creator in twitch_creators:
@@ -41,7 +41,7 @@ async def import_rising_uploads():
                     video_id=str(video.get("id") or "")
                     url=str(video.get("url") or "")
                     if not video_id or not url: continue
-                    if await session.scalar(select(VideoJob.id).where(VideoJob.source_video_id==video_id)): continue
+                    if await session.scalar(select(VideoJob.id).where(VideoJob.source_platform=="twitch",VideoJob.source_video_id==video_id)): continue
                     session.add(VideoJob(creator_id=creator.id,source_platform="twitch",source_url=url,source_video_id=video_id,
                         metadata_json={"title":str(video.get("title") or "")[:500],"discovered_by":"twitch-helix"}))
                     imported+=1
