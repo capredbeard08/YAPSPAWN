@@ -38,5 +38,12 @@ services:
     depends_on:
       - api
     restart: unless-stopped
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://api:8000
+    depends_on:
+      - api
+    profiles: ["tunnel"]
+    restart: unless-stopped
 volumes:
   yapspawn_pg:
