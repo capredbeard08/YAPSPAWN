@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'clip_review.dart';
 
 const apiBase = String.fromEnvironment(
   'YAPSPAWN_API_BASE_URL',
@@ -655,8 +656,23 @@ class _DashboardState extends State<Dashboard> {
                       Text(raw['failure_reason'],
                           style: const TextStyle(color: Colors.red, fontSize: 12)),
                     if (raw['status'] == 'completed')
-                      const Text('Clip completed · review and publish from the web control panel for now.',
-                          style: TextStyle(color: Colors.black54, fontSize: 12)),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ClipReviewScreen(
+                                apiBase: apiBase,
+                                token: widget.token,
+                                job: Map<String, dynamic>.from(raw),
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.play_circle_outline),
+                          label: const Text('Review clip & publish'),
+                        ),
+                      ),
                   ],
                 ),
               ),
