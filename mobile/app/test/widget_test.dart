@@ -27,11 +27,16 @@ void main() {
     ));
     expect(find.text('CLIPS CREATED'), findsOneWidget);
     expect(find.text('1'), findsWidgets);
+    // Analytics is a lazy ListView; build each off-screen section before
+    // asserting its content is present in the widget tree.
+    await tester.scrollUntilVisible(
+      find.text('YOUTUBE'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('YOUTUBE'), findsOneWidget);
     expect(find.text('TWITCH'), findsOneWidget);
 
-    // Analytics is a lazy ListView; scroll to build lower sections before
-    // asserting their content is present in the widget tree.
     await tester.scrollUntilVisible(
       find.text('Platform audience insights'),
       300,
@@ -45,12 +50,12 @@ void main() {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(body: AnalyticsPage(jobs: [], creators: [])),
     ));
+    expect(find.text('0%'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('No source activity in this period yet.'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('No source activity in this period yet.'), findsOneWidget);
-    expect(find.text('0%'), findsOneWidget);
   });
 }
