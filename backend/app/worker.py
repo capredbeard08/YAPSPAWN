@@ -9,6 +9,7 @@ import os
 import signal
 import shutil
 import socket
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from app.intelligence import package_clip, rank_clip_candidates
 from app.adapters.transcription import transcribe_candidate_result
 from app.captions import write_srt
 from app.monitor import discovery_loop, monitor_loop
+from app.adapters.youtube_publish import decrypt_credentials, upload_video
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("yapspawn.worker")
@@ -191,6 +193,51 @@ async def process_job(api, job):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+async def process_youtube_publish(api, task):
+    """Upload a queued finished clip from the remote worker, not the API server."""
+    task_id = task["task_id"]
+    media_path = None
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=30.0), follow_redirects=True) as client:
+            async with client.stream("GET", task["media_url"]) as response:
+                response.raise_for_status()
+                with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as media_file:
+                    media_path = media_file.name
+                    total = 0
+                    async for chunk in response.aiter_bytes(1024 * 1024):
+                        total += len(chunk)
+                        if total > 512 * 1024 * 1024:
+                            raise RuntimeError("Clip exceeds the 512 MB YouTube upload limit")
+                        media_file.write(chunk)
+        credentials = decrypt_credentials(task["encrypted_credentials"])
+        if credentials.expired and credentials.refresh_token:
+            from google.auth.transport.requests import Request as GoogleRequest
+            await asyncio.to_thread(credentials.refresh, GoogleRequest())
+        result = await asyncio.to_thread(upload_video, credentials, media_path, task.get("metadata") or {})
+        completed = await api.post(
+            f"/v1/worker/youtube/{task_id}/complete",
+            json={"worker_id": WORKER_ID, "result": result},
+        )
+        completed.raise_for_status()
+        logger.info("YouTube upload completed task=%s video_id=%s", task_id, result.get("video_id"))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("YouTube upload task %s failed (%s)", task_id, type(exc).__name__)
+        try:
+            failed = await api.post(
+                f"/v1/worker/youtube/{task_id}/fail",
+                json={"worker_id": WORKER_ID, "reason": type(exc).__name__ + ": " + str(exc)[:1000]},
+            )
+            failed.raise_for_status()
+        except Exception as report_exc:
+            logger.error("Could not report YouTube upload failure task=%s (%s)", task_id, type(report_exc).__name__)
+    finally:
+        if media_path and os.path.exists(media_path):
+            os.unlink(media_path)
+
+
+
 async def run():
     if not API_URL:
         raise RuntimeError("YAPSPAWN_API_URL must be configured for the remote worker")
@@ -224,6 +271,13 @@ async def run():
                 except Exception as exc:
                     logger.warning("Worker presence ping failed (%s)", type(exc).__name__)
             try:
+                youtube_response = await api.post("/v1/worker/youtube/claim", json={"worker_id": WORKER_ID})
+                youtube_response.raise_for_status()
+                youtube_task = youtube_response.json()
+                if youtube_task:
+                    await process_youtube_publish(api, youtube_task)
+                    continue
+
                 response = await api.post("/v1/worker/claim", json={"worker_id": WORKER_ID})
                 response.raise_for_status()
                 job = response.json()
