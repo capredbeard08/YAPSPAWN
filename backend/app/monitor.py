@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import httpx
 from sqlalchemy import select
 from app.adapters.discovery import discover_many
+from app.adapters.twitch import list_twitch_videos
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Creator, VideoJob
@@ -13,6 +14,7 @@ ATOM="{http://www.w3.org/2005/Atom}"
 async def import_rising_uploads():
     async with SessionLocal() as session:
         creators=list((await session.scalars(select(Creator).where(Creator.monitor_enabled.is_(True),Creator.platform=="youtube"))).all())
+        twitch_creators=list((await session.scalars(select(Creator).where(Creator.monitor_enabled.is_(True),Creator.platform=="twitch"))).all())
         imported=checked=0
         async with httpx.AsyncClient(timeout=20,follow_redirects=True) as client:
             for creator in creators:
@@ -28,6 +30,21 @@ async def import_rising_uploads():
                     if not video_id or not url: continue
                     if await session.scalar(select(VideoJob.id).where(VideoJob.source_video_id==video_id)): continue
                     session.add(VideoJob(creator_id=creator.id,source_platform="youtube",source_url=url,source_video_id=video_id,metadata_json={"title":title,"discovered_by":"youtube-rss"})); imported+=1
+        if settings.twitch_client_id and settings.twitch_client_secret:
+            for creator in twitch_creators:
+                try:
+                    videos=await list_twitch_videos(creator.platform_creator_id)
+                except Exception:
+                    continue
+                for video in videos:
+                    checked+=1
+                    video_id=str(video.get("id") or "")
+                    url=str(video.get("url") or "")
+                    if not video_id or not url: continue
+                    if await session.scalar(select(VideoJob.id).where(VideoJob.source_video_id==video_id)): continue
+                    session.add(VideoJob(creator_id=creator.id,source_platform="twitch",source_url=url,source_video_id=video_id,
+                        metadata_json={"title":str(video.get("title") or "")[:500],"discovered_by":"twitch-helix"}))
+                    imported+=1
         await session.commit()
     return {"imported":imported,"checked":checked,"checked_at":datetime.now(timezone.utc).isoformat()}
 
