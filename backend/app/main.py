@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
+from app.adapters.postiz import PostizClient, PostizUnavailable
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
@@ -131,7 +132,42 @@ async def monitor_run():
 
 @api.get("/integrations")
 async def integrations():
-    return {"acquisition":"yt-dlp","rendering":"FFmpeg","publishing":"Postiz (not connected)"}
+    if not settings.postiz_api_key:
+        return {"configured":False,"provider":"Postiz","channels":[],"message":"Add POSTIZ_API_KEY to connect Postiz."}
+    try:
+        channels=await PostizClient().integrations()
+        return {"configured":True,"provider":"Postiz","channels":channels}
+    except PostizUnavailable as exc:
+        raise HTTPException(502,str(exc))
+
+
+@api.post("/jobs/{job_id}/publish")
+async def publish_job(job_id:UUID,payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
+    job=await session.get(VideoJob,job_id)
+    if not job: raise HTTPException(404,"Job not found")
+    if job.status!=JobStatus.completed or not job.output_url:
+        raise HTTPException(409,"Only completed jobs with a stored clip can be published")
+    integration_ids=payload.get("integration_ids") or []
+    caption=str(payload.get("caption") or job.result_json.get("caption") or job.metadata_json.get("title") or "New gaming clip")
+    post_type=str(payload.get("type") or "draft")
+    try:
+        client=PostizClient()
+        media=await client.upload_from_url(job.output_url)
+        scheduled_at=payload.get("scheduled_at")
+        publish_at=datetime.fromisoformat(scheduled_at.replace("Z","+00:00")) if scheduled_at else None
+        result=await client.create_post(
+            integration_ids=[str(value) for value in integration_ids],
+            content=caption,
+            media={"id":media["id"],"path":media["path"],"thumbnailTimestamp":3000},
+            post_type=post_type,
+            publish_at=publish_at,
+            platform_settings=payload.get("settings") or {"__type":"general"},
+        )
+        job.result_json={**(job.result_json or {}),"postiz":{"media_id":media["id"],"posts":result,"type":post_type}}
+        await session.commit()
+        return {"ok":True,"media":media,"posts":result,"type":post_type}
+    except (PostizUnavailable,ValueError) as exc:
+        raise HTTPException(502,str(exc))
 
 @worker.post("/claim")
 async def claim_job(payload:WorkerClaim,session:AsyncSession=Depends(get_session)):
