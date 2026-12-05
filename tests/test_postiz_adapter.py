@@ -13,6 +13,7 @@ def test_postiz_lists_channels_and_uploads_media(monkeypatch):
 
     def handler(request):
         assert request.headers["Authorization"] == "test-key"
+        assert request.url.path.startswith("/public/v1/")
         if request.url.path.endswith("/integrations"):
             return httpx.Response(200, json=[{"id": "channel-1", "identifier": "youtube"}])
         if request.url.path.endswith("/upload-from-url"):
