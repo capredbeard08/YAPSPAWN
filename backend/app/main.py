@@ -12,6 +12,7 @@ from app.adapters.discovery import search_creators
 from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
 from app.adapters.postiz import PostizClient, PostizUnavailable
 from app.adapters.twitch import resolve_twitch_user
+from app.storage import create_playback_url
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
@@ -161,6 +162,18 @@ async def get_job(job_id:UUID,session:AsyncSession=Depends(get_session)):
     if not job: raise HTTPException(404,"Job not found")
     return job_out(job)
 
+@api.get("/jobs/{job_id}/playback")
+async def job_playback(job_id:UUID,session:AsyncSession=Depends(get_session)):
+    job=await session.get(VideoJob,job_id)
+    if not job: raise HTTPException(404,"Job not found")
+    key=(job.result_json or {}).get("storage_key")
+    if job.status!=JobStatus.completed or not key:
+        raise HTTPException(409,"No stored clip is available for playback")
+    try:
+        return {"url":create_playback_url(key,3600),"expires_in_seconds":3600}
+    except Exception as exc:
+        raise HTTPException(503,"Could not create playback URL: "+type(exc).__name__)
+
 @api.post("/discovery/expand")
 async def discovery_expand():
     try: return await expand_creator_pool()
@@ -197,7 +210,10 @@ async def publish_job(job_id:UUID,payload:dict=Body(...),session:AsyncSession=De
     post_type=str(payload.get("type") or "draft")
     try:
         client=PostizClient()
-        media=await client.upload_from_url(job.output_url)
+        storage_key=(job.result_json or {}).get("storage_key")
+        if not storage_key: raise HTTPException(409,"The stored media key is missing")
+        media_url=create_playback_url(storage_key,3600)
+        media=await client.upload_from_url(media_url)
         scheduled_at=payload.get("scheduled_at")
         publish_at=datetime.fromisoformat(scheduled_at.replace("Z","+00:00")) if scheduled_at else None
         result=await client.create_post(
