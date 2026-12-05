@@ -45,6 +45,7 @@ def test_transcription_extracts_audio_and_returns_bounded_text(tmp_path, monkeyp
             assert url == "https://speech.example/v1/audio/transcriptions"
             assert kwargs["headers"]["Authorization"] == "Bearer test-only"
             assert kwargs["data"]["model"] == "mock-whisper"
+            assert kwargs["data"]["response_format"] == "verbose_json"
             assert Path(kwargs["files"]["file"][1].name).exists()
             return Response()
     monkeypatch.setattr(transcription.httpx, "AsyncClient", Client)
@@ -191,3 +192,49 @@ def test_storage_playback_url_uses_private_signed_get(monkeypatch):
     monkeypatch.setattr(storage, "storage_client", lambda: FakeStorage())
     monkeypatch.setattr(storage.settings, "aws_s3_bucket", "fixture-bucket")
     assert storage.create_playback_url("clips/job/clip.mp4", 900) == "https://storage.example/signed"
+
+
+
+def test_transcription_normalizes_timestamped_segments(monkeypatch):
+    monkeypatch.setattr(transcription.settings, "transcription_base_url", "https://speech.example/v1")
+    monkeypatch.setattr(transcription.settings, "transcription_model", "mock-whisper")
+    async def fake_subprocess(*args, **kwargs):
+        Path(args[-1]).write_bytes(b"mock-audio")
+        class Process:
+            returncode = 0
+            async def communicate(self): return b"", b""
+        return Process()
+    monkeypatch.setattr(transcription.asyncio, "create_subprocess_exec", fake_subprocess)
+    class Response:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"text": "Nice clutch", "segments": [
+                {"start": 0.2, "end": 1.4, "text": " Nice clutch "},
+                {"start": -1, "end": 0, "text": "invalid"},
+                {"start": "bad", "end": 2, "text": "bad timing"},
+            ]}
+    class Client:
+        def __init__(self, *args, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, *args, **kwargs): return Response()
+    monkeypatch.setattr(transcription.httpx, "AsyncClient", Client)
+    result = asyncio.run(transcription.transcribe_candidate_result(Path("source.mp4"), 5, 10))
+    assert result["text"] == "Nice clutch"
+    assert result["segments"] == [{"start": 0.2, "end": 1.4, "text": "Nice clutch"}]
+
+
+def test_srt_generation_sorts_and_clips_timestamped_captions(tmp_path):
+    from app.captions import write_srt
+    output = tmp_path / "captions.srt"
+    count = write_srt([
+        {"start": 2.0, "end": 4.0, "text": "Second"},
+        {"start": 0.2, "end": 1.1, "text": " First  caption "},
+        {"start": 9.0, "end": 12.0, "text": "Outside clip"},
+        {"start": 3.0, "end": 2.0, "text": "Invalid"},
+    ], output, 10)
+    content = output.read_text()
+    assert count == 3
+    assert content.index("First caption") < content.index("Second")
+    assert "00:00:09,000 --> 00:00:10,000" in content
+    assert "Invalid" not in content
