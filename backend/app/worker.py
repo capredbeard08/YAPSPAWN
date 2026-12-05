@@ -91,9 +91,12 @@ async def process_job(api, job):
             raise RuntimeError("No usable clip candidates were found")
         transcripts = []
         for candidate in candidates:
-            transcripts.append(await transcribe_candidate(
-                source, candidate.start_seconds, candidate.end_seconds-candidate.start_seconds
-            ))
+            try:
+                transcripts.append(await transcribe_candidate(
+                    source, candidate.start_seconds, candidate.end_seconds-candidate.start_seconds
+                ))
+            except Exception:
+                transcripts.append("")
         semantic_choice = await rank_clip_candidates(candidates, transcripts, game=str(meta.get("title") or ""))
         selected_index = semantic_choice["index"] if semantic_choice else max(range(len(candidates)), key=lambda i:candidates[i].score)
         selected = candidates[selected_index]
