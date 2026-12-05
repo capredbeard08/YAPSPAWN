@@ -1,70 +1,57 @@
 # YAPSPAWN
 
-Phone-operated creator intelligence and remote video-processing platform. The Android PWA is a control surface; yt-dlp and FFmpeg run in a separate remote worker container.
+Phone-operated creator intelligence and remote clipping platform. The Android PWA is the control surface; all acquisition, analysis and rendering run in a remote worker.
 
-## Current working slice
+## Implemented in this branch
 
-- FastAPI creator registry and durable PostgreSQL job queue.
-- Optional YouTube Data API creator search; manual channel addition remains available.
-- YouTube channel RSS monitoring through an explicit monitor action.
-- Remote yt-dlp source acquisition.
-- FFmpeg vertical 30-second preview rendering.
-- Cloudflare R2 upload for completed previews on the Vercel worker path.
-- Optional AI caption packaging with deterministic fallback.
-- Postiz adapter boundary (publishing awaits live API verification).
-- Docker Compose path remains available for a conventional remote Docker host.
+- FastAPI control plane with PostgreSQL-backed creator registry and durable job queue.
+- Manual creator registration for YouTube, Twitch and Kick profiles.
+- Optional YouTube Data API creator search and scheduled discovery (requires `YOUTUBE_API_KEY`).
+- YouTube channel RSS monitoring for registered channel IDs; monitoring and discovery loops run in the worker process.
+- Remote yt-dlp acquisition restricted to YouTube, Twitch and Kick URLs.
+- FFmpeg audio-energy and scene-change candidate ranking. This is an activity heuristic, not semantic AI/gameplay understanding.
+- FFmpeg vertical clip rendering from the highest-ranked candidate.
+- Optional OpenAI-compatible caption packaging with deterministic fallback.
+- Neon S3-compatible object-storage upload with short-lived signed playback URLs.
+- Postiz Public API adapter: list connected channels, import finished clip media from its signed URL, save drafts, schedule or publish immediately. Requires a Postiz API key and connected social channels.
 
-**Current limitation:** the first render is a basic first-30-seconds preview, not an AI-selected gaming highlight. Gaming moment detection, ClipsAI evaluation and Postiz live publishing remain subsequent milestones.
+## Still requiring external configuration or validation
 
-## Vercel deployment layout
+- Postiz cannot publish until a Postiz instance/API key and at least one social channel are connected.
+- YouTube creator search/automatic discovery requires a YouTube Data API key. Scheduled upload monitoring currently supports YouTube RSS; Twitch and Kick creators can be registered manually, but their ongoing discovery/monitoring providers are not wired yet.
+- Captions use an optional OpenAI-compatible model when configured. Without it, a safe deterministic fallback is used.
+- The clip ranker is not a gaming-semantic AI. It scores audio energy and scene-change density; a human must review the result. A real gameplay-event model requires a chosen model/provider and representative evaluation set.
+- A real end-to-end worker test (claim, acquire, analyze, render, Neon upload, dashboard playback) is a release gate, not assumed from a successful image build.
 
-The repository is prepared for a Vercel FastAPI function plus a Vercel Daemon media worker:
+## Vercel layout
 
-- `api/index.py` exposes the FastAPI application.
-- `vercel.json` routes requests to the FastAPI function and declares one 2 GiB media-worker daemon.
-- The daemon runs yt-dlp and FFmpeg remotely, then uploads the finished preview to Cloudflare R2.
-- The database must be an external PostgreSQL service. Vercel's function filesystem and daemon filesystem are not persistent media storage.
-- Set the Vercel project Root Directory to the **repository root** (`.`), not `backend`, so the function, worker Dockerfile, and root Vercel configuration are all included.
+- `api/index.py` exposes FastAPI.
+- `vercel.json` declares the media worker daemon.
+- Neon PostgreSQL stores control-plane data.
+- Neon Object Storage stores finished clips.
+- The worker runs yt-dlp and FFmpeg remotely; the phone never processes source video.
 
-### Required Vercel environment variables
+Set Vercel Production environment variables before production activation:
 
-Set these for Production before enabling the daemon:
-
-- `APP_TOKEN`: long random secret used by the phone dashboard.
-- `WORKER_TOKEN`: a different long random secret used only by the media daemon.
-- `DATABASE_URL`: PostgreSQL URL in SQLAlchemy asyncpg form, e.g. `postgresql+asyncpg://...?...ssl=require`.
-- `YAPSPAWN_API_URL`: deployed project URL, e.g. `https://your-project.vercel.app`.
-- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL`: Cloudflare R2 upload configuration. The bucket must have a public base URL configured for preview playback.
+- `APP_TOKEN`, `WORKER_TOKEN` (different strong secrets)
+- `DATABASE_URL`
+- `YAPSPAWN_API_URL`
+- `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_S3_BUCKET`
+- `POSTIZ_API_KEY` when ready to connect Postiz
 
 Optional:
+- `YOUTUBE_API_KEY`
+- `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`
+- `POSTIZ_BASE_URL` (defaults to `https://api.postiz.com/public/v1`; set a self-hosted Public API URL to override)
 
-- `YOUTUBE_API_KEY` enables YouTube Data API creator discovery.
-- `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` configure an OpenAI-compatible model endpoint if one is selected.
-- Postiz settings remain unused until its API integration is verified.
+Keep all secrets in Vercel environment variables, never in Git.
 
-Do not commit real secrets to GitHub. The example file contains placeholders only.
+## Local/remote Docker deployment
 
-### Safe rollout sequence
-
-1. Create/link the Vercel project from the repository root, without deploying until environment and storage are ready.
-2. Provision an external PostgreSQL database and Cloudflare R2 bucket.
-3. Add the required environment variables in Vercel.
-4. Deploy the project and verify `/health` and `/ready`.
-5. Verify the media daemon is running, then queue one small test video.
-6. Confirm that the preview URL points to R2 and plays before enabling broader creator monitoring.
-
-Vercel Hobby Daemon quotas are intended for limited testing, not continuous high-volume production. Check current plan limits before relying on always-on processing.
-
-## Conventional remote Docker host
-
-The original Docker Compose deployment remains available:
-
-1. Copy `backend/.env.example` to `backend/.env`.
-2. Set unique strong `APP_TOKEN`, `WORKER_TOKEN` and `POSTGRES_PASSWORD`.
-3. From repository root run:
+Use a remote Docker host with persistent PostgreSQL and media storage. From the repository root:
 
 ```sh
 docker compose --env-file backend/.env -f backend/docker-compose.yml up --build -d
 ```
 
-A remote Docker host and persistent storage are required for this path. The phone never processes videos.
+The phone remains a control and review device. Vercel Hobby resources are suitable for a limited pilot, not sustained high-volume video processing.
