@@ -1,55 +1,45 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
-const _violet = Color(0xFF7652D6);
+const _lime = Color(0xFFB8FF00);
+const _panel = Color(0xFF17191F);
+const _muted = Color(0xFF9A9DA8);
 
 class ClipReviewScreen extends StatefulWidget {
-  const ClipReviewScreen({
-    required this.apiBase,
-    required this.token,
-    required this.job,
-    super.key,
-  });
+  const ClipReviewScreen({required this.apiBase, required this.token, required this.job, super.key});
   final String apiBase;
   final String token;
   final Map<String, dynamic> job;
-
   @override
   State<ClipReviewScreen> createState() => _ClipReviewScreenState();
 }
 
 class _ClipReviewScreenState extends State<ClipReviewScreen> {
   VideoPlayerController? player;
-  bool loading = true;
-  String? error;
-  String? playbackUrl;
-  List<dynamic> integrations = [];
-  bool loadingIntegrations = false;
+  bool loading = true, busy = false;
+  String? error, taskId, taskStatus, videoUrl, selectedChannel;
+  List<Map<String, dynamic>> channels = [];
+  final title = TextEditingController();
+  final description = TextEditingController();
+  final tags = TextEditingController();
+  final publishAt = TextEditingController();
+  String privacy = 'public';
 
-  Map<String, String> get headers => {
-        'Accept': 'application/json',
-        'X-App-Token': widget.token,
-      };
+  Map<String, String> get headers => {'Accept': 'application/json', 'X-App-Token': widget.token};
 
   Future<dynamic> api(String path, {Map<String, dynamic>? body}) async {
-    final uri = Uri.parse('${widget.apiBase}$path');
+    final uri = Uri.parse('\${widget.apiBase}$path');
     final response = body == null
         ? await http.get(uri, headers: headers)
-        : await http.post(uri,
-            headers: {...headers, 'Content-Type': 'application/json'},
-            body: jsonEncode(body));
+        : await http.post(uri, headers: {...headers, 'Content-Type': 'application/json'}, body: jsonEncode(body));
     dynamic data;
-    try {
-      data = response.body.isEmpty ? {} : jsonDecode(response.body);
-    } catch (_) {
-      data = {'detail': response.body};
-    }
+    try { data = response.body.isEmpty ? {} : jsonDecode(response.body); }
+    catch (_) { data = {'detail': response.body}; }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(data is Map
-          ? data['detail'] ?? 'Server returned HTTP ${response.statusCode}'
-          : 'Server returned HTTP ${response.statusCode}');
+      throw Exception(data is Map ? data['detail'] ?? 'Server returned HTTP \${response.statusCode}' : 'Server returned HTTP \${response.statusCode}');
     }
     return data;
   }
@@ -57,200 +47,100 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   @override
   void initState() {
     super.initState();
+    title.text = (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'YAPSPAWN gaming clip').toString();
+    description.text = (widget.job['result_json']?['caption'] ?? '').toString();
+    tags.text = (widget.job['result_json']?['hashtags'] is List ? (widget.job['result_json']?['hashtags'] as List).join(', ') : '').toString();
     loadClip();
+    loadChannels();
   }
+
+  String message(Object e) => e.toString().replaceFirst('Exception: ', '');
 
   Future<void> loadClip() async {
     try {
-      final id = widget.job['id'];
-      final data = await api('/v1/jobs/$id/playback');
+      final data = await api('/v1/jobs/\${widget.job['id']}/playback');
       final url = data['url'] as String?;
       if (url == null || url.isEmpty) throw Exception('The server did not return a playback URL.');
       final controller = VideoPlayerController.networkUrl(Uri.parse(url));
       await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      setState(() {
-        playbackUrl = url;
-        player = controller;
-        loading = false;
-      });
+      if (!mounted) { await controller.dispose(); return; }
+      setState(() { player = controller; loading = false; });
     } catch (e) {
-      if (mounted) setState(() {
-        loading = false;
-        error = e.toString().replaceFirst('Exception: ', '');
-      });
+      if (mounted) setState(() { loading = false; error = message(e); });
     }
   }
 
-  Future<void> loadIntegrations() async {
-    setState(() {
-      loadingIntegrations = true;
-      error = null;
-    });
+  Future<void> loadChannels() async {
     try {
-      final data = await api('/v1/integrations');
-      if (data['configured'] != true) {
-        throw Exception(data['message'] ?? 'Postiz is not configured on the server.');
-      }
+      final data = await api('/v1/youtube/connections');
+      final loaded = List<Map<String, dynamic>>.from((data as List).map((item) => Map<String, dynamic>.from(item)));
       if (!mounted) return;
-      setState(() => integrations = List<dynamic>.from(data['channels'] ?? []));
-      if (integrations.isEmpty) throw Exception('Postiz is connected, but no social channels are available.');
-      showPublishSheet();
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => loadingIntegrations = false);
-    }
+      setState(() {
+        channels = loaded;
+        if (selectedChannel == null || !loaded.any((c) => c['channel_id'] == selectedChannel)) {
+          selectedChannel = loaded.isEmpty ? null : loaded.first['channel_id'] as String;
+        }
+      });
+    } catch (e) { if (mounted) setState(() => error = message(e)); }
   }
 
-  Future<void> showPublishSheet() async {
-    final caption = TextEditingController(
-      text: (widget.job['result_json']?['caption'] ??
-              widget.job['metadata_json']?['title'] ??
-              'New gaming clip')
-          .toString(),
-    );
-    final settingsText = TextEditingController(text: '{"__type":"general"}');
-    final selected = <String>{};
-    String type = 'draft';
-    String? publishError;
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-              20, 8, 20, MediaQuery.of(context).viewInsets.bottom + 20),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Publish clip',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 5),
-                const Text('Choose connected channels and prepare the post.',
-                    style: TextStyle(color: const Color(0xFF9A9DA8))),
-                const SizedBox(height: 16),
-                const Text('Channels', style: TextStyle(fontWeight: FontWeight.w700)),
-                for (final channel in integrations)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: selected.contains((channel['id'] ?? '').toString()),
-                    title: Text((channel['name'] ??
-                            channel['identifier'] ??
-                            channel['provider'] ??
-                            'Social channel')
-                        .toString()),
-                    subtitle: Text((channel['type'] ?? channel['provider'] ?? '').toString()),
-                    onChanged: (checked) => setSheet(() {
-                      final id = (channel['id'] ?? '').toString();
-                      if (checked == true && id.isNotEmpty) {
-                        selected.add(id);
-                      } else {
-                        selected.remove(id);
-                      }
-                    }),
-                  ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: caption,
-                  maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Caption',
-                    alignLabelWithHint: true,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: settingsText,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Postiz platform settings (JSON)',
-                    helperText: 'Existing channel settings are reused when available; otherwise enter the settings required by your social platform.',
-                    alignLabelWithHint: true,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'draft', label: Text('Save draft')),
-                    ButtonSegment(value: 'now', label: Text('Publish now')),
-                  ],
-                  selected: {type},
-                  onSelectionChanged: (values) => setSheet(() => type = values.first),
-                ),
-                if (publishError != null) ...[
-                  const SizedBox(height: 10),
-                  Text(publishError!, style: const TextStyle(color: const Color(0xFFFF765E))),
-                ],
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () async {
-                      if (selected.isEmpty) {
-                        setSheet(() => publishError = 'Select at least one channel.');
-                        return;
-                      }
-                      if (caption.text.trim().isEmpty) {
-                        setSheet(() => publishError = 'Enter a caption.');
-                        return;
-                      }
-                      dynamic parsedSettings;
-                      try {
-                        parsedSettings = jsonDecode(settingsText.text);
-                      } catch (_) {
-                        setSheet(() => publishError = 'Platform settings must be valid JSON.');
-                        return;
-                      }
-                      final settingsById = <String, dynamic>{};
-                      for (final channel in integrations) {
-                        final id = (channel['id'] ?? '').toString();
-                        if (!selected.contains(id)) continue;
-                        final existingSettings = channel['settings'];
-                        settingsById[id] = existingSettings is Map && existingSettings.isNotEmpty
-                            ? existingSettings
-                            : parsedSettings;
-                      }
-                      try {
-                        await api('/v1/jobs/${widget.job['id']}/publish', body: {
-                          'integration_ids': selected.toList(),
-                          'caption': caption.text.trim(),
-                          'type': type,
-                          'settings': settingsById,
-                        });
-                        if (sheetContext.mounted) Navigator.pop(sheetContext);
-                        if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text(type == 'draft'
-                                ? 'Post saved as a draft in Postiz.'
-                                : 'Post submitted to Postiz for publishing.')),
-                          );
-                        }
-                      } catch (e) {
-                        setSheet(() => publishError =
-                            e.toString().replaceFirst('Exception: ', ''));
-                      }
-                    },
-                    child: Text(type == 'draft' ? 'Save Postiz draft' : 'Publish now'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  Future<void> connectYouTube() async {
+    setState(() { busy = true; error = null; });
+    try {
+      final data = await api('/v1/youtube/connect');
+      final opened = await launchUrl(Uri.parse(data['authorization_url'] as String), mode: LaunchMode.externalApplication);
+      if (!opened) throw Exception('Could not open the Google authorization page.');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Finish Google authorization in your browser, return here, then refresh channels.')));
+      }
+    } catch (e) { if (mounted) setState(() => error = message(e)); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+
+  Future<void> publish() async {
+    if (selectedChannel == null) { setState(() => error = 'Connect and select a YouTube channel first.'); return; }
+    if (title.text.trim().isEmpty) { setState(() => error = 'A YouTube title is required.'); return; }
+    final schedule = publishAt.text.trim();
+    if (schedule.isNotEmpty && DateTime.tryParse(schedule) == null) {
+      setState(() => error = 'Use ISO-8601 date/time with timezone, e.g. 2027-01-10T18:30:00+01:00.');
+      return;
+    }
+    setState(() { busy = true; error = null; taskStatus = 'queued'; taskId = null; videoUrl = null; });
+    try {
+      final payload = <String, dynamic>{
+        'channel_id': selectedChannel,
+        'title': title.text.trim(),
+        'description': description.text.trim(),
+        'tags': tags.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+        'privacy_status': schedule.isNotEmpty ? 'private' : privacy,
+        if (schedule.isNotEmpty) 'publish_at': schedule,
+      };
+      final result = await api('/v1/jobs/\${widget.job['id']}/publish/youtube', body: payload);
+      if (mounted) setState(() { taskId = result['task_id']?.toString(); taskStatus = result['status']?.toString() ?? 'queued'; });
+    } catch (e) { if (mounted) setState(() => error = message(e)); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+
+  Future<void> refreshTask() async {
+    if (taskId == null) return;
+    setState(() => busy = true);
+    try {
+      final result = await api('/v1/youtube/publish-tasks/$taskId');
+      if (!mounted) return;
+      setState(() {
+        taskStatus = result['status']?.toString();
+        final id = result['video_id']?.toString();
+        if (id != null && id.isNotEmpty) videoUrl = 'https://www.youtube.com/watch?v=$id';
+        error = taskStatus == 'failed' ? result['failure_reason']?.toString() ?? 'YouTube upload failed.' : null;
+      });
+    } catch (e) { if (mounted) setState(() => error = message(e)); }
+    finally { if (mounted) setState(() => busy = false); }
   }
 
   @override
   void dispose() {
     player?.dispose();
+    title.dispose(); description.dispose(); tags.dispose(); publishAt.dispose();
     super.dispose();
   }
 
@@ -258,85 +148,102 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   Widget build(BuildContext context) {
     final controller = player;
     return Scaffold(
-      appBar: AppBar(title: const Text('Clip review')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (loading)
-            const SizedBox(height: 230,
-                child: Center(child: CircularProgressIndicator()))
-          else if (controller != null && controller.value.isInitialized)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: AspectRatio(
-                aspectRatio: controller.value.aspectRatio,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    VideoPlayer(controller),
-                    IconButton.filled(
-                      iconSize: 34,
-                      onPressed: () => setState(() {
-                        controller.value.isPlaying
-                            ? controller.pause()
-                            : controller.play();
-                      }),
-                      icon: Icon(controller.value.isPlaying
-                          ? Icons.pause
-                          : Icons.play_arrow),
-                    ),
-                    Positioned(
-                      left: 8,
-                      right: 8,
-                      bottom: 8,
-                      child: VideoProgressIndicator(controller,
-                          allowScrubbing: true,
-                          colors: const VideoProgressColors(
-                            playedColor: _violet,
-                            bufferedColor: Colors.white54,
-                            backgroundColor: Colors.black26,
-                          )),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(error ?? 'Clip playback is not available.'),
-              ),
-            ),
-          const SizedBox(height: 18),
-          Text(
-            (widget.job['source_url'] ?? 'Completed clip').toString(),
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 5),
-          Text('Job ${widget.job['id']}',
-              style: const TextStyle(fontSize: 11, color: Colors.black54)),
-          const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: loadingIntegrations ? null : loadIntegrations,
-            icon: loadingIntegrations
-                ? const SizedBox(width: 17, height: 17,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.send_rounded),
-            label: const Text('Review and publish with Postiz'),
-          ),
-          if (error != null && controller != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(error!, style: const TextStyle(color: Colors.red)),
-            ),
+      appBar: AppBar(title: const Text('YouTube publishing'), actions: [
+        IconButton(tooltip: 'Refresh channels', onPressed: busy ? null : loadChannels, icon: const Icon(Icons.refresh_rounded)),
+      ]),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 30), children: [
+        if (loading) const SizedBox(height: 220, child: Center(child: CircularProgressIndicator()))
+        else if (controller != null && controller.value.isInitialized)
+          ClipRRect(borderRadius: BorderRadius.circular(18), child: AspectRatio(
+            aspectRatio: controller.value.aspectRatio,
+            child: Stack(alignment: Alignment.center, children: [
+              VideoPlayer(controller),
+              IconButton.filled(iconSize: 34, onPressed: () => setState(() {
+                controller.value.isPlaying ? controller.pause() : controller.play();
+              }), icon: Icon(controller.value.isPlaying ? Icons.pause : Icons.play_arrow)),
+              Positioned(left: 8, right: 8, bottom: 8, child: VideoProgressIndicator(controller, allowScrubbing: true,
+                colors: const VideoProgressColors(playedColor: _lime, bufferedColor: Colors.white54, backgroundColor: Colors.black26))),
+            ]),
+          ))
+        else _notice(error ?? 'Clip preview is unavailable.'),
+        const SizedBox(height: 20),
+        const Text('CHANNEL', style: TextStyle(color: _muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        if (channels.isEmpty)
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(15)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('No YouTube channel connected', style: TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 5),
+              const Text('Connect your Google account to authorize YAPSPAWN to upload videos.', style: TextStyle(color: _muted, height: 1.4)),
+              const SizedBox(height: 12),
+              FilledButton.icon(onPressed: busy ? null : connectYouTube, icon: const Icon(Icons.account_circle_outlined), label: const Text('Connect YouTube')),
+            ]))
+        else DropdownButtonFormField<String>(
+          value: selectedChannel,
+          decoration: const InputDecoration(labelText: 'Connected channel'),
+          items: channels.map((c) => DropdownMenuItem<String>(value: c['channel_id'] as String,
+            child: Text(c['channel_title']?.toString() ?? c['channel_id'].toString()))).toList(),
+          onChanged: (value) => setState(() => selectedChannel = value),
+        ),
+        if (channels.isNotEmpty) ...[
           const SizedBox(height: 10),
-          const Text(
-            'Publishing requires a configured Postiz API key, connected social channels and valid platform settings.',
-            style: TextStyle(fontSize: 12, color: Colors.black54),
-          ),
+          OutlinedButton.icon(onPressed: busy ? null : connectYouTube, icon: const Icon(Icons.add_link_rounded), label: const Text('Connect another channel')),
         ],
-      ),
+        const SizedBox(height: 20),
+        const Text('VIDEO DETAILS', style: TextStyle(color: _muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Title')),
+        const SizedBox(height: 10),
+        TextField(controller: description, maxLines: 4, maxLength: 5000, decoration: const InputDecoration(labelText: 'Description', alignLabelWithHint: true)),
+        const SizedBox(height: 10),
+        TextField(controller: tags, decoration: const InputDecoration(labelText: 'Tags', helperText: 'Separate tags with commas')),
+        const SizedBox(height: 14),
+        DropdownButtonFormField<String>(
+          value: privacy,
+          decoration: const InputDecoration(labelText: 'Visibility'),
+          items: const [
+            DropdownMenuItem(value: 'public', child: Text('Public')),
+            DropdownMenuItem(value: 'unlisted', child: Text('Unlisted')),
+            DropdownMenuItem(value: 'private', child: Text('Private')),
+          ],
+          onChanged: (value) => setState(() => privacy = value ?? 'public'),
+        ),
+        const SizedBox(height: 10),
+        TextField(controller: publishAt, decoration: const InputDecoration(
+          labelText: 'Schedule (optional)', hintText: '2027-01-10T18:30:00+01:00',
+          helperText: 'Leave blank to upload now. Scheduled uploads remain private until the chosen time.')),
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          onPressed: busy || channels.isEmpty ? null : publish,
+          icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_rounded),
+          label: const Text('Queue YouTube upload'),
+          style: FilledButton.styleFrom(backgroundColor: _lime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
+        ),
+        if (taskId != null) ...[
+          const SizedBox(height: 18),
+          Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: _panel, borderRadius: BorderRadius.circular(15), border: Border.all(color: Colors.white12)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('UPLOAD STATUS', style: TextStyle(color: _muted, fontSize: 11, letterSpacing: 1.1, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Text((taskStatus ?? 'queued').toUpperCase(), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: _lime)),
+              const SizedBox(height: 4),
+              Text('Task $taskId', style: const TextStyle(color: _muted, fontSize: 11)),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(onPressed: busy ? null : refreshTask, icon: const Icon(Icons.sync), label: const Text('Refresh status')),
+              if (videoUrl != null) TextButton.icon(
+                onPressed: () => launchUrl(Uri.parse(videoUrl!), mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new), label: const Text('Open on YouTube')),
+            ])),
+        ],
+        if (error != null) ...[const SizedBox(height: 12), _notice(error!)],
+      ]),
     );
   }
+
+  Widget _notice(String text) => Container(
+    padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(color: const Color(0xFF34201F), borderRadius: BorderRadius.circular(13),
+      border: Border.all(color: const Color(0xFFFF765E).withOpacity(.35))),
+    child: Text(text, style: const TextStyle(color: Colors.white, height: 1.4)),
+  );
 }
