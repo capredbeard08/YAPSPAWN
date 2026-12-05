@@ -32,7 +32,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-
-    transcription_base_url: str = ""
-    transcription_api_key: str = ""
-    transcription_model: str = ""
