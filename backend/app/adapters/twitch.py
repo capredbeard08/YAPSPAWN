@@ -61,7 +61,7 @@ async def search_twitch_channels(query: str) -> list[dict]:
             "display_name": str(item.get("display_name") or login)[:250],
             "profile_url": url,
             "channels": {"twitch": url},
-            "metadata_json": {"source": "twitch-helix", "title": str(item.get("title") or "")[:250]},
+            "metadata_json": {"source": "twitch-helix", "title": str(item.get("title") or "")[:250], "live": {"viewers": 0} if item.get("is_live") else {}},
         })
     return rows
 
