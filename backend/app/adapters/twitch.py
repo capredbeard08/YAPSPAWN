@@ -69,3 +69,9 @@ async def search_twitch_channels(query: str) -> list[dict]:
 async def list_twitch_videos(user_id: str) -> list[dict]:
     data = await _request("videos", {"user_id": user_id, "first": 10, "type": "archive"})
     return data.get("data", [])
+
+
+async def resolve_twitch_user(login: str) -> dict | None:
+    data = await _request("users", {"login": login[:25]})
+    rows = data.get("data", [])
+    return rows[0] if rows else None
