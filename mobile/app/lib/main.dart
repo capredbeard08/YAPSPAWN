@@ -14,6 +14,89 @@ const orange = Color(0xFFE58A52);
 
 void main() => runApp(const YapspawnApp());
 
+
+class BrandSplashScreen extends StatefulWidget {
+  const BrandSplashScreen({super.key});
+  @override
+  State<BrandSplashScreen> createState() => _BrandSplashScreenState();
+}
+
+class _BrandSplashScreenState extends State<BrandSplashScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1050),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward().whenComplete(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder<void>(
+          pageBuilder: (_, __, ___) => const AppGate(),
+          transitionDuration: const Duration(milliseconds: 350),
+          transitionsBuilder: (_, animation, __, child) =>
+              FadeTransition(opacity: animation, child: child),
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pop = CurvedAnimation(parent: _controller, curve: Curves.easeOutBack);
+    final fade = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
+    return Scaffold(
+      backgroundColor: const Color(0xFF08090B),
+      body: Center(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) => FadeTransition(
+            opacity: fade,
+            child: Transform.scale(
+              scale: 0.78 + (0.22 * pop.value),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.asset('assets/yapspawn_mascot.png', width: 236, height: 236),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'YAPSPAWN',
+                    style: TextStyle(
+                      color: Color(0xFFB8FF00),
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 3.2,
+                      shadows: [
+                        Shadow(color: Color(0xFF8B35FF), blurRadius: 16, offset: Offset(0, 3)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  const Text(
+                    'CLIPS WORTH LOSING BRAIN CELLS OVER',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white60, fontSize: 9, letterSpacing: 1.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class YapspawnApp extends StatelessWidget {
   const YapspawnApp({super.key});
 
@@ -56,7 +139,7 @@ class YapspawnApp extends StatelessWidget {
             ),
           ),
         ),
-        home: const AppGate(),
+        home: const BrandSplashScreen(),
       );
 }
 
