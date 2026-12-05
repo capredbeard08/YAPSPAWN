@@ -27,3 +27,4 @@ docker compose --env-file backend/.env -f backend/docker-compose.yml up --build 
 5. Open `http://HOST:8000` and enter APP_TOKEN. For a temporary HTTPS address, add `--profile tunnel` and read the Cloudflare Quick Tunnel URL from logs.
 
 A remote Docker host and persistent storage are still required. This repository does not provision free compute or guarantee 24/7 hosting. The phone never processes videos.
+
