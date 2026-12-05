@@ -4,7 +4,7 @@
 |---|---|---|
 | Acquisition | yt-dlp | Downloads supported YouTube, Twitch and Kick source URLs |
 | Activity analysis | FFmpeg + YAPSPAWN | One-second audio energy and visual scene-change density rank candidate windows |
-| Gaming interpretation | Not yet semantic | Current score does not understand kills, jokes, wins, fails, reactions or speech |
+| Speech-aware ranking | Optional | If transcription + chat-model endpoints are configured, candidate dialogue is transcribed and ranked for standout speech moments; no visual gameplay understanding |
 | Rendering | FFmpeg | Vertical 720x1280 MP4 from the highest-ranked candidate |
 | Packaging | YAPSPAWN intelligence | Optional model-generated hook/caption/tags; deterministic fallback without a model |
 | Storage | Neon Object Storage | S3-compatible upload and seven-day signed playback URL |
@@ -21,4 +21,4 @@
 7. Postiz media upload and test publishing succeed for every intended platform.
 8. A completed job is playable from the phone dashboard after object-storage upload.
 
-No job should be described as an AI-selected gaming highlight until a semantic model has been implemented and evaluated on a representative sample set.
+No job should be described as a visual/gameplay-understanding AI highlight until a video-aware model has been implemented and evaluated on a representative sample set.
