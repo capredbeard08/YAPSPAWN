@@ -19,9 +19,8 @@ def test_postiz_lists_channels_and_uploads_media(monkeypatch):
             return httpx.Response(200, json={"id": "media-1", "path": "https://uploads.example/clip.mp4"})
         return httpx.Response(404)
 
-    client = PostizClient(transport=httpx.MockTransport(handler))
-    channels = asyncio.run(client.integrations())
-    media = asyncio.run(client.upload_from_url("https://storage.example/signed.mp4"))
+    channels = asyncio.run(PostizClient(transport=httpx.MockTransport(handler)).integrations())
+    media = asyncio.run(PostizClient(transport=httpx.MockTransport(handler)).upload_from_url("https://storage.example/signed.mp4"))
     assert channels[0]["identifier"] == "youtube"
     assert media["id"] == "media-1"
 
