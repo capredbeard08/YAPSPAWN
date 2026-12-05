@@ -4,6 +4,7 @@ All video work runs remotely. Vercel's local filesystem is temporary, so
 completed previews are uploaded to the configured S3-compatible object store.
 """
 import asyncio
+import logging
 import os
 import signal
 import socket
@@ -19,6 +20,9 @@ from app.adapters.clipping import ActivityClipAnalyzer
 from app.intelligence import package_clip, rank_clip_candidates
 from app.adapters.transcription import transcribe_candidate
 from app.monitor import discovery_loop, monitor_loop
+
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("yapspawn.worker")
 
 API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
@@ -64,13 +68,18 @@ async def maintain_lease(api, job_id):
     """Keep the API lease alive while yt-dlp or FFmpeg is doing long work."""
     while True:
         await asyncio.sleep(HEARTBEAT_INTERVAL)
-        response = await api.post(
-            f"/v1/worker/{job_id}/heartbeat",
-            json={"worker_id": WORKER_ID},
-        )
-        response.raise_for_status()
-        presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
-        presence.raise_for_status()
+        try:
+            response = await api.post(
+                f"/v1/worker/{job_id}/heartbeat",
+                json={"worker_id": WORKER_ID},
+            )
+            response.raise_for_status()
+            presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
+            presence.raise_for_status()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Lease heartbeat failed for job %s (%s)", job_id, type(exc).__name__)
 
 
 async def process_job(api, job):
@@ -155,6 +164,8 @@ async def run():
         raise RuntimeError("APP_TOKEN and WORKER_TOKEN must be configured for the remote worker")
 
     headers = {"X-App-Token": settings.app_token, "X-Worker-Token": settings.worker_token}
+    from urllib.parse import urlparse
+    logger.info("Starting worker id=%s api_host=%s poll_seconds=%s", WORKER_ID, urlparse(API_URL).hostname, settings.worker_poll_seconds)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -171,12 +182,13 @@ async def run():
         last_presence_ping = 0.0
         while not STOP.is_set():
             if loop.time() - last_presence_ping >= 30:
+                last_presence_ping = loop.time()
                 try:
                     presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
                     presence.raise_for_status()
-                    last_presence_ping = loop.time()
-                except Exception:
-                    pass
+                    logger.info("Worker heartbeat registered")
+                except Exception as exc:
+                    logger.warning("Worker presence ping failed (%s)", type(exc).__name__)
             try:
                 response = await api.post("/v1/worker/claim", json={"worker_id": WORKER_ID})
                 response.raise_for_status()
@@ -187,11 +199,14 @@ async def run():
                     except asyncio.TimeoutError:
                         pass
                     continue
+                logger.info("Claimed video job %s", job.get("id"))
                 try:
                     await process_job(api, job)
+                    logger.info("Completed video job %s", job.get("id"))
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    logger.exception("Video job %s failed (%s)", job.get("id"), type(exc).__name__)
                     try:
                         failed = await api.post(
                             f"/v1/worker/{job['id']}/fail",
@@ -201,12 +216,13 @@ async def run():
                             },
                         )
                         failed.raise_for_status()
-                    except Exception:
+                    except Exception as fail_exc:
                         # If stopping or API is unavailable, lease expiry permits retry.
-                        pass
+                        logger.error("Could not report failure for job %s (%s)", job.get("id"), type(fail_exc).__name__)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning("Worker queue poll failed (%s)", type(exc).__name__)
                 try:
                     await asyncio.wait_for(
                         STOP.wait(), timeout=max(5, settings.worker_poll_seconds)
