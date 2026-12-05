@@ -266,6 +266,7 @@ class _DashboardState extends State<Dashboard> {
   String? error;
   Map<String, dynamic> overview = {};
   Map<String, dynamic> capabilities = {};
+  Map<String, dynamic> workerStatus = {};
   List<dynamic> creators = [];
   List<dynamic> jobs = [];
 
@@ -281,18 +282,22 @@ class _DashboardState extends State<Dashboard> {
       error = null;
     });
     try {
-      final values = await Future.wait([
+      final core = await Future.wait([
         api.request('/v1/overview'),
         api.request('/v1/creators'),
         api.request('/v1/jobs'),
-        api.request('/v1/capabilities'),
+      ]);
+      final optional = await Future.wait([
+        api.request('/v1/worker/status').catchError((_) => <String, dynamic>{'online': false}),
+        api.request('/v1/capabilities').catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       setState(() {
-        overview = Map<String, dynamic>.from(values[0]);
-        creators = List<dynamic>.from(values[1]);
-        jobs = List<dynamic>.from(values[2]);
-        capabilities = Map<String, dynamic>.from(values[3]);
+        overview = Map<String, dynamic>.from(core[0]);
+        creators = List<dynamic>.from(core[1]);
+        jobs = List<dynamic>.from(core[2]);
+        workerStatus = Map<String, dynamic>.from(optional[0]);
+        capabilities = Map<String, dynamic>.from(optional[1]);
       });
     } catch (e) {
       if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
@@ -510,6 +515,17 @@ class _DashboardState extends State<Dashboard> {
               stat('Completed', '${overview['completed'] ?? '—'}', Icons.check_circle_outline),
               stat('Failed', '${overview['failed'] ?? '—'}', Icons.error_outline),
             ],
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                workerStatus['online'] == true ? Icons.cloud_done : Icons.cloud_off,
+                color: workerStatus['online'] == true ? violet : Colors.black45,
+              ),
+              title: Text(workerStatus['online'] == true ? 'Cloud worker online' : 'Cloud worker not detected'),
+              subtitle: Text('${workerStatus['count'] ?? 0} worker instance(s) · Processing happens remotely'),
+            ),
           ),
           const SizedBox(height: 12),
           Card(
