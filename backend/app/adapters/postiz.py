@@ -80,7 +80,7 @@ class PostizClient:
         posts = [{
             "integration": {"id": integration_id},
             "value": [{"content": content[:2200], "image": [media]}],
-            "settings": platform_settings or {"__type": "general"},
+            "settings": (platform_settings or {}).get(integration_id, {"__type": "bluesky"}),
         } for integration_id in integration_ids]
         return await self.request(
             "POST",
