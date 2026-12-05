@@ -34,6 +34,8 @@ def test_ytdlp_rejects_unlisted_domains(tmp_path):
     "https://youtu.be/abc",
     "https://www.twitch.tv/videos/123",
     "https://kick.com/example",
+    "https://www.facebook.com/share/r/19j9CpyN86/",
+    "https://fb.watch/abc123/",
 ])
 def test_ytdlp_accepts_supported_platforms(tmp_path, url):
     adapter = YtDlpAdapter(tmp_path)
