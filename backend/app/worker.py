@@ -19,7 +19,8 @@ from app.config import settings
 from app.adapters.acquisition import YtDlpAdapter
 from app.adapters.clipping import ActivityClipAnalyzer
 from app.intelligence import package_clip, rank_clip_candidates
-from app.adapters.transcription import transcribe_candidate
+from app.adapters.transcription import transcribe_candidate_result
+from app.captions import write_srt
 from app.monitor import discovery_loop, monitor_loop
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -105,25 +106,36 @@ async def process_job(api, job):
         if not candidates:
             raise RuntimeError("No usable clip candidates were found")
         transcripts = []
+        transcript_segments = []
         for candidate in candidates:
             try:
-                transcripts.append(await transcribe_candidate(
+                transcript_result = await transcribe_candidate_result(
                     source, candidate.start_seconds, candidate.end_seconds-candidate.start_seconds
-                ))
+                )
+                transcripts.append(transcript_result["text"])
+                transcript_segments.append(transcript_result["segments"])
             except Exception:
                 transcripts.append("")
+                transcript_segments.append([])
         semantic_choice = await rank_clip_candidates(candidates, transcripts, game=str(meta.get("title") or ""))
         selected_index = semantic_choice["index"] if semantic_choice else max(range(len(candidates)), key=lambda i:candidates[i].score)
         selected = candidates[selected_index]
         selected_transcript = transcripts[selected_index]
+        selected_segments = transcript_segments[selected_index]
         clip_start = max(0.0, selected.start_seconds)
         clip_length = max(1.0, selected.end_seconds - selected.start_seconds)
+        caption_file = work_dir / "captions.srt"
+        caption_count = write_srt(selected_segments, caption_file, clip_length) if selected_segments else 0
+        final_video_chain = "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
+        if caption_count:
+            # Burn clip-relative transcript timing into the final vertical output.
+            final_video_chain += f",subtitles=filename='{caption_file}':force_style='FontName=Arial,FontSize=18,Outline=2,Shadow=1,Alignment=2,MarginV=120'"
         vertical_filter = (
             "[0:v]split=2[bg][fg];"
             "[bg]scale=720:1280:force_original_aspect_ratio=increase,"
             "crop=720:1280,boxblur=20:10[bg];"
             "[fg]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
-            "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]"
+            + final_video_chain + "[v]"
         )
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-y", "-ss", str(clip_start), "-i", str(source), "-t", str(clip_length),
@@ -150,6 +162,9 @@ async def process_job(api, job):
                     "selection": "transcript-aware AI ranking" if semantic_choice else "audio-energy+scene-change activity heuristic; requires human review",
                     "selection_reason": semantic_choice["reason"] if semantic_choice else selected.reason,
                     "transcript": selected_transcript,
+                    "transcript_segments": selected_segments,
+                    "captions_burned_in": bool(caption_count),
+                    "caption_count": caption_count,
                     "candidate_count": len(candidates),
                     "selected_candidate": {"start_seconds": clip_start, "end_seconds": selected.end_seconds, "score": selected.score, "reason": selected.reason},
                     "hook": packaging["hook"],
