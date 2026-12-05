@@ -21,3 +21,20 @@ def test_ytdlp_download_uses_safe_job_directory(tmp_path):
     adapter = YtDlpAdapter(tmp_path)
     with pytest.raises(AcquisitionError, match="identifier"):
         asyncio.run(adapter.download("https://example.com/video", "../../escape"))
+
+
+def test_ytdlp_rejects_unlisted_domains(tmp_path):
+    adapter = YtDlpAdapter(tmp_path)
+    with pytest.raises(AcquisitionError, match="Only YouTube"):
+        adapter.validate_url("https://attacker.example/video")
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.youtube.com/watch?v=abc",
+    "https://youtu.be/abc",
+    "https://www.twitch.tv/videos/123",
+    "https://kick.com/example",
+])
+def test_ytdlp_accepts_supported_platforms(tmp_path, url):
+    adapter = YtDlpAdapter(tmp_path)
+    assert adapter.validate_url(url) == url
