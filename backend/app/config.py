@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     media_storage_dir: str = "/data/media"
     ytdlp_executable: str = "yt-dlp"
     acquisition_timeout_seconds: int = 1800
-    postiz_base_url: str = ""
+    postiz_base_url: str = "https://api.postiz.com/public/v1"
     postiz_api_key: str = ""
     job_lease_seconds: int = 1200
     worker_poll_seconds: int = 5
