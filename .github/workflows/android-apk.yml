@@ -36,6 +36,8 @@ jobs:
           rm -rf /tmp/yapspawn-android/lib /tmp/yapspawn-android/test
           cp -R mobile/app/lib /tmp/yapspawn-android/lib
           cp -R mobile/app/test /tmp/yapspawn-android/test
+          mkdir -p /tmp/yapspawn-android/assets
+          base64 -d mobile/app/assets/yapspawn_mascot.png.b64 > /tmp/yapspawn-android/assets/yapspawn_mascot.png
       - name: Resolve packages
         working-directory: /tmp/yapspawn-android
         run: flutter pub get
