@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
 from app.adapters.postiz import PostizClient, PostizUnavailable
+from app.adapters.twitch import resolve_twitch_user
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
@@ -37,7 +38,7 @@ def creator_out(c):
         "display_name":c.display_name,"profile_url":c.profile_url,"channels":c.channels or {},
         "metadata_json":c.metadata_json or {},"status":c.status,"monitor_enabled":c.monitor_enabled,
         "created_at":c.created_at.isoformat(),"score":creator_score({"metadata_json":c.metadata_json or {}}),
-        "monitor_supported":(c.platform=="youtube" and c.platform_creator_id.startswith("UC")) or (c.platform=="twitch" and bool(settings.twitch_client_id and settings.twitch_client_secret))}
+        "monitor_supported":(c.platform=="youtube" and c.platform_creator_id.startswith("UC")) or (c.platform=="twitch" and c.platform_creator_id.isdigit() and bool(settings.twitch_client_id and settings.twitch_client_secret))}
 
 def job_out(j):
     return {"id":str(j.id),"creator_id":str(j.creator_id) if j.creator_id else None,
@@ -91,6 +92,14 @@ async def create_creator_manual(payload:dict=Body(...),session:AsyncSession=Depe
     creator_id=parts[-1]
     if platform=="youtube" and len(parts)>=2 and parts[-2]=="channel":
         creator_id=parts[-1]
+    if platform=="twitch" and settings.twitch_client_id and settings.twitch_client_secret:
+        try:
+            twitch_user=await resolve_twitch_user(creator_id)
+            if twitch_user:
+                creator_id=str(twitch_user.get("id") or creator_id)
+                name=str(twitch_user.get("display_name") or name)[:250]
+        except Exception as exc:
+            raise HTTPException(502,"Could not resolve Twitch channel: "+type(exc).__name__)
     existing=await session.scalar(select(Creator).where(Creator.platform==platform,Creator.platform_creator_id==creator_id))
     if existing:
         raise HTTPException(409,"Creator already exists")
@@ -121,7 +130,7 @@ async def discovery_import(payload:DiscoveryCandidate,session:AsyncSession=Depen
 async def follow_creator(creator_id:UUID,record:bool=True,session:AsyncSession=Depends(get_session)):
     creator=await session.get(Creator,creator_id)
     if not creator: raise HTTPException(404,"Creator not found")
-    if record and not ((creator.platform=="youtube" and creator.platform_creator_id.startswith("UC")) or (creator.platform=="twitch" and settings.twitch_client_id and settings.twitch_client_secret)):
+    if record and not ((creator.platform=="youtube" and creator.platform_creator_id.startswith("UC")) or (creator.platform=="twitch" and creator.platform_creator_id.isdigit() and settings.twitch_client_id and settings.twitch_client_secret)):
         raise HTTPException(400,"Automated monitoring requires a YouTube channel ID or configured Twitch app credentials")
     creator.monitor_enabled=record
     await session.commit()
