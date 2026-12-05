@@ -27,9 +27,12 @@ async def process_job(api,peakcut,job):
 async def run():
     headers={"X-App-Token":settings.app_token,"X-Worker-Token":settings.worker_token}
     async with httpx.AsyncClient(base_url=API_URL,headers=headers,timeout=30) as api:
-        peakcut=PeakCutClient()
         while True:
             try:
+                if not settings.peakcut_base_url:
+                    await asyncio.sleep(30)
+                    continue
+                peakcut=PeakCutClient()
                 response=await api.post("/v1/worker/claim",json={"worker_id":WORKER_ID})
                 response.raise_for_status()
                 job=response.json()
