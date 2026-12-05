@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import os
 import re
 import tempfile
 from pathlib import Path
@@ -21,14 +20,14 @@ class AcquisitionError(RuntimeError):
 
 
 class YtDlpAdapter:
-    def __init__(self, output_dir: str | Path, executable: str = "yt-dlp", timeout: int = 1800):
+    def __init__(self, output_dir: str | Path, executable: str = "yt-dlp", timeout: int = 1800, *, youtube_cookies: str = "", youtube_cookies_b64: str = ""):
         self.output_dir = Path(output_dir).resolve()
         self.executable = executable
         self.timeout = timeout
         self._cookie_dir: tempfile.TemporaryDirectory | None = None
         self._cookie_path: Path | None = None
-        encoded = os.getenv("YOUTUBE_COOKIES_B64", "").strip()
-        raw = os.getenv("YOUTUBE_COOKIES", "")
+        encoded = youtube_cookies_b64.strip()
+        raw = youtube_cookies
         if encoded or raw:
             try:
                 cookie_text = base64.b64decode(encoded, validate=True).decode("utf-8") if encoded else raw
