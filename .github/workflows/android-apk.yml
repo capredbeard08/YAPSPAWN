@@ -39,6 +39,9 @@ jobs:
       - name: Resolve packages
         working-directory: /tmp/yapspawn-android
         run: flutter pub get
+      - name: Generate launcher icon
+        working-directory: /tmp/yapspawn-android
+        run: dart run flutter_launcher_icons
       - name: Analyze Dart
         working-directory: /tmp/yapspawn-android
         run: flutter analyze --no-pub --no-fatal-infos
