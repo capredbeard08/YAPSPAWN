@@ -16,7 +16,7 @@ from app.storage import create_playback_url
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
-from app.models import Base, Creator, JobStatus, VideoJob
+from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence
 from app.monitor import expand_creator_pool, import_rising_uploads
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
@@ -229,6 +229,28 @@ async def publish_job(job_id:UUID,payload:dict=Body(...),session:AsyncSession=De
         return {"ok":True,"media":media,"posts":result,"type":post_type}
     except (PostizUnavailable,ValueError) as exc:
         raise HTTPException(502,str(exc))
+
+@api.get("/worker/status")
+async def worker_status(session:AsyncSession=Depends(get_session)):
+    now=datetime.now(timezone.utc)
+    rows=list((await session.scalars(select(WorkerPresence))).all())
+    online=[{"worker_id":row.id,"last_seen_at":row.last_seen_at.isoformat()} for row in rows
+            if row.last_seen_at and (now-row.last_seen_at).total_seconds()<90]
+    return {"online":bool(online),"count":len(online),"workers":online}
+
+
+@worker.post("/ping")
+async def worker_ping(payload:WorkerHeartbeat,session:AsyncSession=Depends(get_session)):
+    now=datetime.now(timezone.utc)
+    row=await session.get(WorkerPresence,payload.worker_id)
+    if row is None:
+        row=WorkerPresence(id=payload.worker_id,last_seen_at=now,metadata_json={"runtime":"media-worker"})
+        session.add(row)
+    else:
+        row.last_seen_at=now
+    await session.commit()
+    return {"ok":True,"worker_id":payload.worker_id,"last_seen_at":now.isoformat()}
+
 
 @worker.post("/claim")
 async def claim_job(payload:WorkerClaim,session:AsyncSession=Depends(get_session)):
