@@ -116,6 +116,7 @@ def test_storage_fails_closed_when_credentials_are_missing(monkeypatch):
 
 
 def test_creator_discovery_deduplicates_across_game_searches(monkeypatch):
+    monkeypatch.setattr(discovery.settings, "youtube_api_key", "mock-key")
     calls = []
     async def fake_search(query):
         calls.append(query)
