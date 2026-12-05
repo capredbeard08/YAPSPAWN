@@ -1,4 +1,4 @@
-""""Remote yt-dlp + FFmpeg worker. Media processing never runs on the phone."""
+"""Remote yt-dlp + FFmpeg worker. Media processing never runs on the phone."""
 import asyncio, os, socket, uuid
 from pathlib import Path
 import httpx
