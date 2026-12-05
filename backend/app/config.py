@@ -16,5 +16,7 @@ class Settings(BaseSettings):
     peakcut_job_timeout_seconds: int = 21600
     auto_monitor_rising: bool = False
     rising_monitor_seconds: int = 900
+    auto_discover: bool = True
+    discovery_interval_seconds: int = 43200
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 settings = Settings()
