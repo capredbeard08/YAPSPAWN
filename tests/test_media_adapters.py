@@ -42,9 +42,8 @@ def test_ytdlp_accepts_supported_platforms(tmp_path, url):
     assert adapter.validate_url(url) == url
 
 
-def test_youtube_cookie_file_is_loaded_only_for_youtube(tmp_path, monkeypatch):
-    monkeypatch.setenv("YOUTUBE_COOKIES", "# Netscape HTTP Cookie File\\n.youtube.com\\tTRUE\\t/\\tTRUE\\t0\\tSID\\ttest-value\\n")
-    adapter = YtDlpAdapter(tmp_path)
+def test_youtube_cookie_file_is_loaded_only_for_youtube(tmp_path):
+    adapter = YtDlpAdapter(tmp_path, youtube_cookies="# Netscape HTTP Cookie File\\n.youtube.com\\tTRUE\\t/\\tTRUE\\t0\\tSID\\ttest-value\\n")
     try:
         args = adapter._cookie_args("https://www.youtube.com/watch?v=abc")
         assert args[0] == "--cookies"
@@ -56,7 +55,6 @@ def test_youtube_cookie_file_is_loaded_only_for_youtube(tmp_path, monkeypatch):
         adapter.close()
 
 
-def test_invalid_youtube_cookie_format_is_rejected(tmp_path, monkeypatch):
-    monkeypatch.setenv("YOUTUBE_COOKIES", "not a Netscape cookie file")
+def test_invalid_youtube_cookie_format_is_rejected(tmp_path):
     with pytest.raises(AcquisitionError, match="Netscape"):
-        YtDlpAdapter(tmp_path)
+        YtDlpAdapter(tmp_path, youtube_cookies="not a Netscape cookie file")
