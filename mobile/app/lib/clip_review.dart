@@ -134,7 +134,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
                     style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 5),
                 const Text('Choose connected channels and prepare the post.',
-                    style: TextStyle(color: Colors.black54)),
+                    style: TextStyle(color: const Color(0xFF9A9DA8))),
                 const SizedBox(height: 16),
                 const Text('Channels', style: TextStyle(fontWeight: FontWeight.w700)),
                 for (final channel in integrations)
@@ -186,7 +186,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
                 ),
                 if (publishError != null) ...[
                   const SizedBox(height: 10),
-                  Text(publishError!, style: const TextStyle(color: Colors.red)),
+                  Text(publishError!, style: const TextStyle(color: const Color(0xFFFF765E))),
                 ],
                 const SizedBox(height: 14),
                 SizedBox(
