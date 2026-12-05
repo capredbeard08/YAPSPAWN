@@ -5,7 +5,7 @@
 - **Phone PWA:** creator registry, monitoring controls, job queue, clip review and publishing approvals. No media processing.
 - **Control plane:** FastAPI, PostgreSQL, creator intelligence and durable jobs/worker leases.
 - **Acquisition:** yt-dlp downloads supported YouTube, Twitch and Kick URLs in the remote worker.
-- **Analysis:** FFmpeg extracts one-second audio energy and detects visual scene changes. YAPSPAWN ranks candidate windows using these activity signals. This is a heuristic, not a semantic gameplay classifier.
+- **Analysis:** FFmpeg extracts one-second audio energy and detects visual scene changes. If configured, a transcription endpoint transcribes each candidate window and an AI chat model ranks the supplied dialogue for likely standout moments. This is speech-aware, not visual gameplay understanding.
 - **Rendering:** FFmpeg creates vertical MP4 output from the highest-ranked candidate.
 - **Packaging:** YAPSPAWN creates hook/caption/tags through an optional OpenAI-compatible endpoint; deterministic fallback is used when no model is configured.
 - **Publishing:** Postiz Public API lists connected channels, imports media from the stored signed URL, and creates drafts/scheduled/immediate posts. It requires user-supplied Postiz credentials and connected social accounts.
