@@ -55,3 +55,15 @@ docker compose --env-file backend/.env -f backend/docker-compose.yml up --build 
 ```
 
 The phone remains a control and review device. Vercel Hobby resources are suitable for a limited pilot, not sustained high-volume video processing.
+
+
+## YouTube cloud acquisition
+
+YouTube may block cloud-hosted yt-dlp requests with a bot check. YAPSPAWN supports an optional authenticated session cookie export:
+
+1. Export a signed-in YouTube browser session as a Netscape-format `cookies.txt` file using a trusted local browser extension or browser tooling.
+2. Base64-encode the file locally (do not paste its contents into chat, source control, or logs).
+3. Add the result to the Vercel project's **Production** environment as the sensitive variable `YOUTUBE_COOKIES_B64`.
+4. Redeploy the worker so the new environment is loaded. Refresh the cookie export if YouTube rejects it.
+
+The worker writes the cookie file into a private temporary directory with owner-only permissions and deletes it when the job finishes. Cookies are used only for YouTube URLs, never Twitch/Kick/Facebook. Treat the export like a password and revoke the browser session if it is exposed. This support does not bypass video privacy, age, region, or account-permission restrictions.
