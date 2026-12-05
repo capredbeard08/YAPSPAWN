@@ -17,7 +17,7 @@ def test_credentials_are_encrypted_and_round_trip(monkeypatch):
         token_uri="https://oauth2.googleapis.com/token",
         client_id="client-id",
         client_secret="client-secret",
-        scopes=[youtube_publish.YOUTUBE_SCOPE],
+        scopes=youtube_publish.YOUTUBE_SCOPES,
     )
 
     encrypted = youtube_publish.encrypt_credentials(credentials)
@@ -25,7 +25,7 @@ def test_credentials_are_encrypted_and_round_trip(monkeypatch):
     restored = youtube_publish.decrypt_credentials(encrypted)
     assert restored.token == "access-token"
     assert restored.refresh_token == "refresh-token"
-    assert restored.scopes == [youtube_publish.YOUTUBE_SCOPE]
+    assert restored.scopes == youtube_publish.YOUTUBE_SCOPES
 
 
 def test_invalid_encryption_key_fails_closed(monkeypatch):
