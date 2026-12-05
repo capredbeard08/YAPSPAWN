@@ -31,6 +31,7 @@ jobs:
         run: |
           mkdir -p /tmp/yapspawn-android
           flutter create --platforms=android --org com.yapspawn --project-name yapspawn /tmp/yapspawn-android
+          sed -i 's/android:label="yapspawn"/android:label="YAPSPAWN"/' /tmp/yapspawn-android/android/app/src/main/AndroidManifest.xml
           cp mobile/app/pubspec.yaml /tmp/yapspawn-android/pubspec.yaml
           rm -rf /tmp/yapspawn-android/lib /tmp/yapspawn-android/test
           cp -R mobile/app/lib /tmp/yapspawn-android/lib
