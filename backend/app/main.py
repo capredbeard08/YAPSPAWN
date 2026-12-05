@@ -192,6 +192,22 @@ async def get_job(job_id: UUID, session: AsyncSession = Depends(get_session)):
     return job_out(job)
 
 
+@api.get("/integrations/peakcut")
+async def peakcut_status():
+    """Verify the configured PeakCut URL and authenticated session without exposing secrets."""
+    try:
+        data = await PeakCutClient().status()
+    except PeakCutUnavailable as exc:
+        raise HTTPException(503, str(exc))
+    user = data.get("user") if isinstance(data, dict) else {}
+    return {
+        "connected": True,
+        "account": (user or {}).get("name") or (user or {}).get("email") or "Authenticated",
+        "release": data.get("release") if isinstance(data, dict) else None,
+        "ai": data.get("ai") if isinstance(data, dict) else None,
+    }
+
+
 @api.get("/publishing/accounts")
 async def publishing_accounts():
     try:
