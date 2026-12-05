@@ -1,25 +1,24 @@
 # YAPSPAWN clipping pipeline
 
-## Component responsibilities
-
-| Stage | Component | Responsibility |
+| Stage | Component | Current behavior |
 |---|---|---|
-| Acquisition | yt-dlp | Resolve supported source URLs, inspect metadata, download source media |
-| Transcription | WhisperX / faster-whisper (optional worker profile) | Timestamped speech and speaker/context signals |
-| Candidate generation | ClipsAI (optional) + YAPSPAWN analyzers | Suggest candidate ranges; ClipsAI is not assumed to detect game events |
-| Gaming ranking | YAPSPAWN | Combine transcript context, audio peaks/reactions, scene changes and visual activity |
-| Rendering | FFmpeg | Trim, normalize, crop/reframe to vertical output and verify media |
-| Packaging | YAPSPAWN intelligence | Hook, caption, tags and description with deterministic fallback |
-| Publishing | Postiz | Schedule/publish to verified connected platform accounts |
+| Acquisition | yt-dlp | Downloads supported YouTube, Twitch and Kick source URLs |
+| Activity analysis | FFmpeg + YAPSPAWN | One-second audio energy and visual scene-change density rank candidate windows |
+| Gaming interpretation | Not yet semantic | Current score does not understand kills, jokes, wins, fails, reactions or speech |
+| Rendering | FFmpeg | Vertical 720x1280 MP4 from the highest-ranked candidate |
+| Packaging | YAPSPAWN intelligence | Optional model-generated hook/caption/tags; deterministic fallback without a model |
+| Storage | Neon Object Storage | S3-compatible upload and seven-day signed playback URL |
+| Publishing | Postiz Public API | Upload from URL, create draft, schedule or publish; requires credentials and connected channels |
 
 ## Acceptance gates
 
-1. yt-dlp downloads a representative source video into persistent storage.
-2. Metadata and duration are verified; invalid/empty files are rejected.
-3. Candidate timestamps are within media duration and preserve enough lead-in/lead-out context.
-4. Candidate quality is manually reviewed across a varied gaming sample set.
+1. yt-dlp downloads a representative source video into the worker workspace.
+2. Metadata, duration and output file are verified.
+3. Candidate timestamps are inside source duration.
+4. The activity ranker is evaluated against manually selected gaming highlights; scores are not treated as semantic truth.
 5. FFmpeg output passes ffprobe checks for duration, dimensions, audio and non-zero size.
-6. Captions do not invent events and are generated from verified transcript/context.
-7. Postiz test publishing succeeds for each intended platform before enabling automation.
+6. Captions do not invent events; a model must receive verified transcript/context before being trusted.
+7. Postiz media upload and test publishing succeed for every intended platform.
+8. A completed job is playable from the phone dashboard after object-storage upload.
 
-No production job may be marked complete before all required stages succeed.
+No job should be described as an AI-selected gaming highlight until a semantic model has been implemented and evaluated on a representative sample set.
