@@ -39,7 +39,7 @@ def upload_to_storage(path: Path, key: str) -> str:
         aws_access_key_id=settings.aws_access_key_id,
         aws_secret_access_key=settings.aws_secret_access_key,
         region_name=settings.aws_region,
-        config=Config(signature_version="s3v4"),
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
     )
     client.upload_file(
         str(path),
