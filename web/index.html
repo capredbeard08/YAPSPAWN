@@ -25,7 +25,7 @@
 <p class="foot">YAPSPAWN control panel. Phone is for control and review; video processing belongs on the remote worker. Jobs remain queued while workers are unavailable.</p>
 </div></main>
 <script>
-const $=id=>document.getElementById(id);let token=localStorage.getItem("yapspawn_token")||"";let creators=[],postizChannels=[];
+const $=id=>document.getElementById(id);let token=localStorage.getItem("yapspawn_token")||"";let creators=[],postizChannels=[],refreshTimer=null;
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json","X-App-Token":token,...(opts.headers||{})}});const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch{}if(!r.ok)throw Error(d.detail||t||r.statusText);return d}
 function el(tag,cls,txt){const n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n}
 function connectError(e){$("login-error").textContent=e.message||String(e);$("login-error").className="error"}
