@@ -21,7 +21,6 @@ class CreatorRead(BaseModel):
     profile_url: str
     status: str
     created_at: datetime
-
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -41,8 +40,8 @@ class JobRead(BaseModel):
     status: JobStatus
     attempts: int
     failure_reason: str | None
+    output_url: str | None
     created_at: datetime
-
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -56,3 +55,11 @@ class WorkerJob(BaseModel):
     source_url: str
     source_video_id: str | None
     attempts: int
+
+
+class WorkerComplete(BaseModel):
+    output_url: HttpUrl
+
+
+class WorkerFail(BaseModel):
+    reason: str
