@@ -97,7 +97,7 @@ def upload_video(credentials, file_path: str, metadata: dict) -> dict:
     )
     response = None
     while response is None:
-        _, response = request.next_chunk()
+        _, response = request.next_chunk(num_retries=5)
     return {
         "video_id": response["id"],
         "url": f"https://www.youtube.com/watch?v={response['id']}",
