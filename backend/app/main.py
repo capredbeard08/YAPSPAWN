@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+from urllib.parse import urlparse
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -70,6 +71,33 @@ async def create_creator(payload:CreatorCreate,session:AsyncSession=Depends(get_
     creator=Creator(platform=payload.platform,platform_creator_id=payload.platform_creator_id,display_name=payload.display_name,
         profile_url=str(payload.profile_url),channels=payload.channels,metadata_json=payload.metadata_json,monitor_enabled=payload.monitor_enabled)
     session.add(creator); await session.commit(); await session.refresh(creator); return creator_out(creator)
+
+@api.post("/creators/manual",status_code=status.HTTP_201_CREATED)
+async def create_creator_manual(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
+    name=str(payload.get("display_name") or "").strip()[:250]
+    profile_url=str(payload.get("profile_url") or "").strip()
+    if not name or not profile_url:
+        raise HTTPException(400,"Creator name and profile URL are required")
+    parsed=urlparse(profile_url)
+    host=(parsed.hostname or "").lower().rstrip(".")
+    platform_hosts={"youtube":"youtube.com","twitch":"twitch.tv","kick":"kick.com"}
+    platform=next((key for key,domain in platform_hosts.items() if host==domain or host.endswith("."+domain)),None)
+    if parsed.scheme not in {"http","https"} or not platform:
+        raise HTTPException(400,"Use a YouTube, Twitch or Kick channel URL")
+    parts=[part for part in parsed.path.split("/") if part]
+    if not parts:
+        raise HTTPException(400,"The channel URL does not contain a creator identifier")
+    creator_id=parts[-1]
+    if platform=="youtube" and len(parts)>=2 and parts[-2]=="channel":
+        creator_id=parts[-1]
+    existing=await session.scalar(select(Creator).where(Creator.platform==platform,Creator.platform_creator_id==creator_id))
+    if existing:
+        raise HTTPException(409,"Creator already exists")
+    creator=Creator(platform=platform,platform_creator_id=creator_id,display_name=name,
+        profile_url=profile_url,channels={platform:profile_url},metadata_json={"source":"manual"},monitor_enabled=False)
+    session.add(creator); await session.commit(); await session.refresh(creator)
+    return creator_out(creator)
+
 
 @api.post("/discovery/search")
 async def discovery_search(q:str,session:AsyncSession=Depends(get_session)):
