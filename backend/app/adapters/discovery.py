@@ -11,11 +11,39 @@ async def search_creators(query: str) -> list[dict]:
         async with httpx.AsyncClient(timeout=20) as client:
             response=await client.get("https://www.googleapis.com/youtube/v3/search",params={"part":"snippet","type":"channel","q":query[:80],"maxResults":25,"key":settings.youtube_api_key})
             response.raise_for_status()
-            for item in response.json().get("items",[]):
+            items=response.json().get("items",[])
+            channel_ids=[str((item.get("id") or {}).get("channelId") or "") for item in items]
+            stats_by_id={}
+            valid_ids=[channel_id for channel_id in channel_ids if channel_id]
+            if valid_ids:
+                try:
+                    stats_response=await client.get(
+                        "https://www.googleapis.com/youtube/v3/channels",
+                        params={"part":"statistics","id":",".join(valid_ids),"key":settings.youtube_api_key},
+                    )
+                    stats_response.raise_for_status()
+                    stats_by_id={item["id"]:item.get("statistics") or {} for item in stats_response.json().get("items",[])}
+                except httpx.HTTPError:
+                    # Discovery still works if optional public statistics are unavailable.
+                    stats_by_id={}
+            for item in items:
                 snippet=item.get("snippet") or {}; cid=(item.get("id") or {}).get("channelId")
                 if not cid: continue
+                stats=stats_by_id.get(cid,{})
                 url="https://www.youtube.com/channel/"+cid
-                rows.append({"platform":"youtube","platform_creator_id":cid,"display_name":str(snippet.get("title") or cid)[:250],"profile_url":url,"channels":{"youtube":url},"metadata_json":{"source":"youtube-data-api"}})
+                rows.append({
+                    "platform":"youtube",
+                    "platform_creator_id":cid,
+                    "display_name":str(snippet.get("title") or cid)[:250],
+                    "profile_url":url,
+                    "channels":{"youtube":url},
+                    "metadata_json":{
+                        "source":"youtube-data-api",
+                        "followers":int(stats.get("subscriberCount") or 0),
+                        "video_count":int(stats.get("videoCount") or 0),
+                        "hidden_subscriber_count":bool(stats.get("hiddenSubscriberCount",False)),
+                    },
+                })
     if settings.twitch_client_id and settings.twitch_client_secret:
         try:
             rows.extend(await search_twitch_channels(query))
