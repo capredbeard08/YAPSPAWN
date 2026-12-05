@@ -10,7 +10,6 @@ import socket
 import uuid
 from pathlib import Path
 
-import boto3
 import httpx
 from app.config import settings
 from app.adapters.acquisition import YtDlpAdapter
@@ -22,6 +21,7 @@ STOP=asyncio.Event()
 
 
 def upload_to_r2(path: Path, key: str) -> str:
+    import boto3
     required = {
         "R2_ACCOUNT_ID": settings.r2_account_id,
         "R2_ACCESS_KEY_ID": settings.r2_access_key_id,
