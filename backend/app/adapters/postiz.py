@@ -77,11 +77,16 @@ class PostizClient:
         if post_type == "schedule" and publish_at is None:
             raise ValueError("A publish time is required for scheduled posts")
         date = (publish_at or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
-        posts = [{
-            "integration": {"id": integration_id},
-            "value": [{"content": content[:2200], "image": [media]}],
-            "settings": (platform_settings or {}).get(integration_id, {"__type": "bluesky"}),
-        } for integration_id in integration_ids]
+        posts = []
+        for integration_id in integration_ids:
+            channel_settings = (platform_settings or {}).get(integration_id)
+            if not channel_settings:
+                raise ValueError(f"Platform settings are required for Postiz channel {integration_id}")
+            posts.append({
+                "integration": {"id": integration_id},
+                "value": [{"content": content[:2200], "image": [media]}],
+                "settings": channel_settings,
+            })
         return await self.request(
             "POST",
             "/posts",
