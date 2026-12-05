@@ -76,7 +76,7 @@ The worker writes the cookie file into a private temporary directory with owner-
 1. In Google Cloud Console, create an OAuth 2.0 **Web application** client and enable YouTube Data API v3.
 2. Add the exact `YOUTUBE_OAUTH_REDIRECT_URI` as an authorized redirect URI on that client.
 3. Configure the five `YOUTUBE_OAUTH_*` / `YOUTUBE_TOKEN_ENCRYPTION_KEY` environment variables above. Generate the Fernet key locally with Python's `Fernet.generate_key()`; never commit it or paste it into chat.
-4. Call `GET /v1/youtube/connect` with the YAPSPAWN app token, open the returned `authorization_url`, and grant the `youtube.upload` permission.
+4. Call `GET /v1/youtube/connect` with the YAPSPAWN app token, open the returned `authorization_url`, and grant `youtube.upload` and `youtube.readonly` permissions (uploading and identifying the connected channel).
 5. The callback stores the refresh token encrypted in PostgreSQL. List connected channels with `GET /v1/youtube/connections`.
 6. Queue a completed stored clip with `POST /v1/jobs/{job_id}/publish/youtube`, passing `channel_id`, optional title/description/tags, and either a privacy status or a future ISO-8601 `publish_at` value. The API stores a durable task; the remote media worker downloads the private clip and performs the resumable upload outside the serverless request. Scheduled uploads are created as private videos with YouTube's `publishAt` field.
 7. Check task progress with `GET /v1/youtube/publish-tasks/{task_id}`. After upload, check YouTube processing with `GET /v1/youtube/videos/{video_id}/status?channel_id=...`.
