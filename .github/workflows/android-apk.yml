@@ -11,6 +11,9 @@ on:
         description: API base URL embedded in the APK
         required: false
         default: https://yapspawn.vercel.app
+concurrency:
+  group: yapspawn-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   build-apk:
     runs-on: ubuntu-latest
