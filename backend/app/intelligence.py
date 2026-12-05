@@ -24,3 +24,42 @@ async def package_clip(transcript,game="",context=""):
             data=json.loads(match.group(0))
             return {"hook":str(data.get("hook") or fallback["hook"])[:70],"caption":str(data.get("caption") or fallback["caption"])[:220],"hashtags":[str(t).lstrip("#")[:30] for t in data.get("hashtags",tags)[:12]]}
     except Exception: return fallback
+
+
+async def rank_clip_candidates(candidates, transcripts, game=""):
+    """Ask the configured chat model to rank only the supplied transcript-backed windows."""
+    if not settings.ai_base_url or not settings.ai_model or not any(str(t).strip() for t in transcripts):
+        return None
+    windows=[]
+    for index,(candidate,transcript) in enumerate(zip(candidates,transcripts)):
+        windows.append({
+            "index":index,
+            "start_seconds":round(candidate.start_seconds,1),
+            "end_seconds":round(candidate.end_seconds,1),
+            "activity_score":candidate.score,
+            "speech":str(transcript)[:1800],
+        })
+    prompt=(
+        "Choose the strongest short-form gaming creator moment from these supplied candidate windows. "
+        "Prefer clear jokes, surprise, tension, strong reactions, funny exchanges, clutch/conflict language, "
+        "or a satisfying story beat. Do not infer visual gameplay events that are not in the speech. "
+        "Return JSON only: {\"index\": integer, \"reason\": string}. "
+        "The index must be one of the supplied indices. If the speech is uninformative, choose the highest activity_score. "
+        "Game/context: "+(game or "gaming")+"\nCandidates: "+json.dumps(windows,ensure_ascii=False)
+    )
+    try:
+        async with httpx.AsyncClient(timeout=35) as client:
+            response=await client.post(
+                settings.ai_base_url.rstrip("/")+"/chat/completions",
+                headers={"Authorization":"Bearer "+settings.ai_api_key} if settings.ai_api_key else {},
+                json={"model":settings.ai_model,"messages":[{"role":"user","content":prompt}],"temperature":0.1},
+            )
+            response.raise_for_status()
+            match=re.search(r"\{.*\}",response.json()["choices"][0]["message"]["content"],re.S)
+            if not match: return None
+            result=json.loads(match.group(0))
+            index=int(result.get("index"))
+            if index<0 or index>=len(candidates): return None
+            return {"index":index,"reason":str(result.get("reason") or "Transcript-based ranking")[:300]}
+    except Exception:
+        return None
