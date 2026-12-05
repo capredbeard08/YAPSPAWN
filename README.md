@@ -9,7 +9,7 @@ Phone-operated creator intelligence and remote clipping platform. The Android PW
 - Optional YouTube Data API and Twitch Helix creator search/scheduled discovery (requires `YOUTUBE_API_KEY` and/or Twitch app credentials).
 - YouTube RSS and Twitch VOD monitoring; scheduled monitoring and discovery loops run in the worker process. Kick creator registration is manual and does not yet have automated monitoring.
 - Remote yt-dlp acquisition restricted to YouTube, Twitch and Kick URLs.
-- FFmpeg audio-energy and scene-change candidate ranking. This is an activity heuristic, not semantic AI/gameplay understanding.
+- FFmpeg audio-energy and scene-change candidate ranking; with a configured transcription endpoint and chat model, speech from candidate windows is transcribed and AI-ranked. This is speech-aware ranking, not visual gameplay understanding.
 - FFmpeg vertical clip rendering from the highest-ranked candidate.
 - Optional OpenAI-compatible caption packaging with deterministic fallback.
 - Neon S3-compatible object-storage upload with short-lived signed playback URLs.
@@ -19,7 +19,7 @@ Phone-operated creator intelligence and remote clipping platform. The Android PW
 
 - Postiz cannot publish until a Postiz instance/API key and at least one social channel are connected.
 - YouTube creator search/automatic discovery requires a YouTube Data API key. Scheduled upload monitoring currently supports YouTube RSS; Twitch and Kick creators can be registered manually, but their ongoing discovery/monitoring providers are not wired yet.
-- Captions use an optional OpenAI-compatible model when configured. Without it, a safe deterministic fallback is used.
+- Captions and speech-aware ranking use optional OpenAI-compatible chat/transcription endpoints. Without those credentials, the system falls back to activity ranking and deterministic captions.
 - The clip ranker is not a gaming-semantic AI. It scores audio energy and scene-change density; a human must review the result. A real gameplay-event model requires a chosen model/provider and representative evaluation set.
 - A real end-to-end worker test (claim, acquire, analyze, render, Neon upload, dashboard playback) is a release gate, not assumed from a successful image build.
 
@@ -41,7 +41,7 @@ Set Vercel Production environment variables before production activation:
 
 Optional:
 - `YOUTUBE_API_KEY` and/or `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`
-- `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`
+- `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `TRANSCRIPTION_BASE_URL`, `TRANSCRIPTION_API_KEY`, `TRANSCRIPTION_MODEL`
 - `POSTIZ_BASE_URL` (defaults to `https://api.postiz.com/public/v1`; set a self-hosted Public API URL to override)
 
 Keep all secrets in Vercel environment variables, never in Git.
