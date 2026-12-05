@@ -20,7 +20,7 @@ def test_ytdlp_rejects_embedded_credentials(tmp_path):
 def test_ytdlp_download_uses_safe_job_directory(tmp_path):
     adapter = YtDlpAdapter(tmp_path)
     with pytest.raises(AcquisitionError, match="identifier"):
-        asyncio.run(adapter.download("https://example.com/video", "../../escape"))
+        asyncio.run(adapter.download("https://www.youtube.com/watch?v=abc", "../../escape"))
 
 
 def test_ytdlp_rejects_unlisted_domains(tmp_path):
