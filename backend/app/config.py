@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     worker_poll_seconds: int = 5
     auto_monitor_rising: bool = True
     rising_monitor_seconds: int = 900
-    auto_discover: bool = False
+    auto_discover: bool = True
     discovery_interval_seconds: int = 43200
     aws_endpoint_url_s3: str = ""
     aws_access_key_id: str = ""
