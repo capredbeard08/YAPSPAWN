@@ -85,7 +85,7 @@ class PostizClient:
                 raise ValueError(f"Platform settings are required for Postiz channel {integration_id}")
             posts.append({
                 "integration": {"id": integration_id},
-                "value": [{"content": content[:2200], "image": [media]}],
+                "value": [{"content": content[:5000], "image": [media]}],
                 "settings": channel_settings,
             })
         return await self.request(
