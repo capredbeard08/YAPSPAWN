@@ -219,7 +219,7 @@ async def publish_job(job_id:UUID,payload:dict=Body(...),session:AsyncSession=De
         result=await client.create_post(
             integration_ids=[str(value) for value in integration_ids],
             content=caption,
-            media={"id":media["id"],"path":media["path"],"thumbnailTimestamp":3000},
+            media={"id":media["id"],"path":media["path"]},
             post_type=post_type,
             publish_at=publish_at,
             platform_settings=payload.get("settings") or {"__type":"general"},
