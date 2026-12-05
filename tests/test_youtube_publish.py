@@ -75,4 +75,4 @@ def test_upload_uses_resumable_youtube_insert(monkeypatch, tmp_path):
     assert kwargs["body"]["status"]["publishAt"] == "2027-01-01T12:00:00Z"
     assert kwargs["media_body"] is not None
     assert media_upload.call_args.kwargs["resumable"] is True
-    request.next_chunk.assert_called_once()
+    request.next_chunk.assert_called_once_with(num_retries=5)
