@@ -1,5 +1,9 @@
 name: YAPSPAWN checks
 
+concurrency:
+  group: yapspawn-checks-\${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
     branches: [main]
