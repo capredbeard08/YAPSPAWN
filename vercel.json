@@ -14,7 +14,7 @@
   "daemons": {
     "media-worker": {
       "root": ".",
-      "entrypoint": "backend/MediaWorker.Dockerfile",
+      "entrypoint": "worker/Dockerfile",
       "instances": {
         "iad1": 1
       },
