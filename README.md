@@ -1,29 +1,29 @@
 # YAPSPAWN
 
-Phone-operated creator intelligence and clipping control plane. It discovers creators, tracks channels, queues video jobs, delegates processing to PeakCut and routes approved clips to PeakCut's connected social accounts.
+Phone-operated creator intelligence and remote video-processing platform. The Android PWA is a control surface; yt-dlp and FFmpeg run in a separate remote worker container.
 
-## Included
-- Android-installable PWA.
-- FastAPI API and PostgreSQL creator/job store.
-- PeakCut adapter for discovery, creator follow, clipping and publishing.
-- Optional YouTube Data API search.
-- Creator ranking and optional OpenAI-compatible packaging model.
-- Remote worker and optional rising-upload monitor.
-- Docker Compose and GitHub Actions checks.
+## Working slice
+- FastAPI + PostgreSQL creator registry and durable job queue.
+- Optional YouTube Data API creator search; manual channel addition remains available.
+- YouTube channel RSS monitoring.
+- Remote yt-dlp source acquisition.
+- FFmpeg vertical 30-second preview rendering.
+- Optional AI caption packaging with deterministic fallback.
+- Postiz adapter boundary (publishing awaits live API verification).
+- Docker Compose with separate API and media-worker images, persistent media volume and optional temporary HTTPS tunnel.
 
-## Configure
-1. Copy backend/.env.example to backend/.env.
-2. Set strong unique APP_TOKEN, WORKER_TOKEN and POSTGRES_PASSWORD.
-3. Set PEAKCUT_BASE_URL to a PeakCut server reachable from the API and worker (do not use localhost unless PeakCut runs in the same container).
-4. Set PEAKCUT_COOKIE to your authenticated PeakCut session cookie header. Keep it server-side; never commit it.
-5. Configure PeakCut's own AI provider. YAPSPAWN's optional model can remain unset.
-6. From repository root run: docker compose --env-file backend/.env -f backend/docker-compose.yml up --build.
+**Current limitation:** the first render is a basic first-30-seconds preview, not an AI-selected gaming highlight. Gaming moment detection, ClipsAI evaluation and Postiz live publishing remain subsequent milestones.
 
-Open the server in Android Chrome, enter APP_TOKEN, then install from the browser menu. For a temporary HTTPS address without buying a domain, start the optional tunnel profile with docker compose --profile tunnel --env-file backend/.env -f backend/docker-compose.yml up --build; read the generated trycloudflare.com URL from the tunnel logs. Quick Tunnels are temporary and not a permanent production host.
+## Run on a remote Docker host
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Set unique strong `APP_TOKEN`, `WORKER_TOKEN` and `POSTGRES_PASSWORD`.
+3. Optional: set `YOUTUBE_API_KEY` for creator search. Manually added YouTube channels can be monitored via RSS.
+4. From repository root run:
 
-## Operating boundary
-The phone is a control device, not a video worker. If PeakCut only runs inside Termux on the phone, a remote cloud worker cannot reach its localhost address. Put PeakCut and the worker on a shared reachable host/network before remote processing.
+```sh
+docker compose --env-file backend/.env -f backend/docker-compose.yml up --build -d
+```
 
-No paid host or paid model is a required dependency. This does not create unlimited free compute: jobs queue while workers are offline. Free compute limits, storage and uptime must be verified before promising 24/7 service.
+5. Open `http://HOST:8000` and enter APP_TOKEN. For a temporary HTTPS address, add `--profile tunnel` and read the Cloudflare Quick Tunnel URL from logs.
 
-This is a private single-owner deployment foundation, not a public multi-user SaaS. Before public launch, add per-user tenancy, secret encryption/rotation, Alembic migrations, backups, rate limits and a security review.
+A remote Docker host and persistent storage are still required. This repository does not provision free compute or guarantee 24/7 hosting. The phone never processes videos.
