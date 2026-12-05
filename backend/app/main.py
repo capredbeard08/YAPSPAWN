@@ -154,9 +154,10 @@ async def follow_creator(creator_id: UUID, record: bool = True, session: AsyncSe
     except PeakCutUnavailable as exc:
         raise HTTPException(503, str(exc))
     pc_creator = result.get("creator") or {}
+    creator.monitor_enabled = True
     if pc_creator.get("id"):
         creator.metadata_json = {**(creator.metadata_json or {}), "peakcut_creator_id": str(pc_creator["id"])}
-        await session.commit()
+    await session.commit()
     return {"creator": creator_out(creator), "peakcut": result}
 
 
