@@ -24,6 +24,7 @@ class PostizClient:
         self.base_url = (settings.postiz_base_url or "https://api.postiz.com/public/v1").rstrip("/")
         if not self.base_url.endswith("/public/v1"):
             self.base_url += "/public/v1"
+        self.base_url += "/"
         self.api_key = settings.postiz_api_key
         self.transport = transport
 
