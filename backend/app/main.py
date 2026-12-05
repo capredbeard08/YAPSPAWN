@@ -162,6 +162,21 @@ async def get_job(job_id:UUID,session:AsyncSession=Depends(get_session)):
     if not job: raise HTTPException(404,"Job not found")
     return job_out(job)
 
+@api.post("/jobs/{job_id}/retry")
+async def retry_job(job_id:UUID,session:AsyncSession=Depends(get_session)):
+    job=await session.get(VideoJob,job_id)
+    if not job: raise HTTPException(404,"Job not found")
+    if job.status!=JobStatus.failed:
+        raise HTTPException(409,"Only failed jobs can be manually retried")
+    job.status=JobStatus.queued
+    job.attempts=0
+    job.worker_id=None
+    job.lease_expires_at=None
+    job.failure_reason=None
+    await session.commit()
+    return job_out(job)
+
+
 @api.get("/jobs/{job_id}/playback")
 async def job_playback(job_id:UUID,session:AsyncSession=Depends(get_session)):
     job=await session.get(VideoJob,job_id)
