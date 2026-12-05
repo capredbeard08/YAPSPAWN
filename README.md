@@ -6,8 +6,8 @@ Phone-operated creator intelligence and remote clipping platform. The Android PW
 
 - FastAPI control plane with PostgreSQL-backed creator registry and durable job queue.
 - Manual creator registration for YouTube, Twitch and Kick profiles.
-- Optional YouTube Data API creator search and scheduled discovery (requires `YOUTUBE_API_KEY`).
-- YouTube channel RSS monitoring for registered channel IDs; monitoring and discovery loops run in the worker process.
+- Optional YouTube Data API and Twitch Helix creator search/scheduled discovery (requires `YOUTUBE_API_KEY` and/or Twitch app credentials).
+- YouTube RSS and Twitch VOD monitoring; scheduled monitoring and discovery loops run in the worker process. Kick creator registration is manual and does not yet have automated monitoring.
 - Remote yt-dlp acquisition restricted to YouTube, Twitch and Kick URLs.
 - FFmpeg audio-energy and scene-change candidate ranking. This is an activity heuristic, not semantic AI/gameplay understanding.
 - FFmpeg vertical clip rendering from the highest-ranked candidate.
@@ -40,7 +40,7 @@ Set Vercel Production environment variables before production activation:
 - `POSTIZ_API_KEY` when ready to connect Postiz
 
 Optional:
-- `YOUTUBE_API_KEY`
+- `YOUTUBE_API_KEY` and/or `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET`
 - `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`
 - `POSTIZ_BASE_URL` (defaults to `https://api.postiz.com/public/v1`; set a self-hosted Public API URL to override)
 
