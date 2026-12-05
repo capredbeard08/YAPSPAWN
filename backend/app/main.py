@@ -56,6 +56,21 @@ async def health(): return {"status":"ok","service":"yapspawn"}
 async def ready(session:AsyncSession=Depends(get_session)):
     await session.execute(select(1)); return {"status":"ready","database":"connected"}
 
+@api.get("/capabilities")
+async def capabilities():
+    return {
+        "youtube_discovery": bool(settings.youtube_api_key),
+        "youtube_rss_monitoring": True,
+        "youtube_cookie_auth": bool(settings.youtube_cookies or settings.youtube_cookies_b64),
+        "twitch_discovery_and_monitoring": bool(settings.twitch_client_id and settings.twitch_client_secret),
+        "postiz": bool(settings.postiz_api_key),
+        "object_storage": bool(settings.aws_endpoint_url_s3 and settings.aws_access_key_id and settings.aws_secret_access_key and settings.aws_s3_bucket),
+        "transcription": bool(settings.transcription_base_url and settings.transcription_model),
+        "ai_ranking": bool(settings.ai_base_url and settings.ai_model),
+        "automated_kick_facebook_monitoring": False,
+    }
+
+
 @api.get("/overview")
 async def overview(session:AsyncSession=Depends(get_session)):
     creators=list((await session.scalars(select(Creator))).all()); jobs=list((await session.scalars(select(VideoJob))).all())
