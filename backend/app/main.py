@@ -179,7 +179,11 @@ app.include_router(api); app.include_router(worker)
 WEB_DIR=Path(__file__).resolve().parents[2]/"web"
 if not WEB_DIR.is_dir(): WEB_DIR=Path(__file__).resolve().parents[1]/"web"
 MEDIA_DIR=Path(settings.media_storage_dir)
-MEDIA_DIR.mkdir(parents=True,exist_ok=True)
+try:
+    MEDIA_DIR.mkdir(parents=True,exist_ok=True)
+except OSError:
+    MEDIA_DIR=Path("/tmp/yapspawn-media")
+    MEDIA_DIR.mkdir(parents=True,exist_ok=True)
 app.mount("/static",StaticFiles(directory=WEB_DIR),name="static")
 app.mount("/media",StaticFiles(directory=MEDIA_DIR),name="media")
 @app.get("/")
