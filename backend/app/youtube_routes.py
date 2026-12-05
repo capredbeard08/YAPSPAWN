@@ -1,4 +1,5 @@
 """First-party YouTube OAuth and durable publishing queue."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from uuid import UUID
@@ -13,7 +14,7 @@ from app.db import get_session
 from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask
 from app.security import require_app_token, require_worker_token
 from app.storage import create_playback_url
-from app.adapters.youtube_publish import YouTubeConfigurationError, channel_identity, encrypt_credentials, oauth_flow
+from app.adapters.youtube_publish import YouTubeConfigurationError, channel_identity, decrypt_credentials, encrypt_credentials, oauth_flow, video_status
 
 protected = APIRouter(prefix="/v1", dependencies=[Depends(require_app_token)])
 public = APIRouter()
@@ -139,6 +140,25 @@ async def youtube_publish_task(task_id: UUID, session: AsyncSession = Depends(ge
         "result": task.result_json or {}, "failure_reason": task.failure_reason,
         "created_at": task.created_at.isoformat(),
     }
+
+
+@protected.get("/youtube/videos/{video_id}/status")
+async def youtube_video_status(video_id: str, channel_id: str, session: AsyncSession = Depends(get_session)):
+    connection = await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id == channel_id))
+    if connection is None:
+        raise HTTPException(404, "YouTube channel connection not found")
+    try:
+        credentials = decrypt_credentials(connection.encrypted_credentials)
+        if credentials.expired and credentials.refresh_token:
+            from google.auth.transport.requests import Request as GoogleRequest
+            await asyncio.to_thread(credentials.refresh, GoogleRequest())
+            connection.encrypted_credentials = encrypt_credentials(credentials)
+            await session.commit()
+        return await asyncio.to_thread(video_status, credentials, video_id)
+    except YouTubeConfigurationError as exc:
+        raise HTTPException(503, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, "Could not retrieve YouTube processing status: " + type(exc).__name__)
 
 
 @worker.post("/youtube/claim")
