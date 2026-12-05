@@ -21,11 +21,11 @@ class Settings(BaseSettings):
     rising_monitor_seconds: int = 900
     auto_discover: bool = False
     discovery_interval_seconds: int = 43200
-    r2_account_id: str = ""
-    r2_access_key_id: str = ""
-    r2_secret_access_key: str = ""
-    r2_bucket: str = ""
-    r2_public_base_url: str = ""
+    aws_endpoint_url_s3: str = ""
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_region: str = "us-east-2"
+    aws_s3_bucket: str = "yapspawn-media"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
