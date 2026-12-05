@@ -15,6 +15,8 @@ import httpx
 from botocore.config import Config
 from app.config import settings
 from app.adapters.acquisition import YtDlpAdapter
+from app.adapters.clipping import ActivityClipAnalyzer
+from app.intelligence import package_clip
 
 API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
@@ -79,10 +81,15 @@ async def process_job(api, job):
         meta = await adapter.inspect(job["source_url"])
         downloaded = await adapter.download(job["source_url"], job_id)
         source = Path(downloaded["path"])
-        output = work_dir / "yapspawn-preview.mp4"
-        # First runnable slice: 30-second vertical preview, not AI-ranked gaming highlights.
+        output = work_dir / "yapspawn-clip.mp4"
+        candidates = await ActivityClipAnalyzer().analyze(source, float(meta.get("duration") or 0))
+        if not candidates:
+            raise RuntimeError("No usable clip candidates were found")
+        selected = max(candidates, key=lambda item: item.score)
+        clip_start = max(0.0, selected.start_seconds)
+        clip_length = max(1.0, selected.end_seconds - selected.start_seconds)
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-ss", "0", "-i", str(source), "-t", "30",
+            "ffmpeg", "-y", "-ss", str(clip_start), "-i", str(source), "-t", str(clip_length),
             "-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
@@ -92,7 +99,8 @@ async def process_job(api, job):
         if proc.returncode or not output.exists() or output.stat().st_size == 0:
             raise RuntimeError("FFmpeg render failed: " + stderr.decode("utf-8", "replace")[-1000:])
 
-        object_key = f"previews/{job_id}/yapspawn-preview.mp4"
+        packaging = await package_clip("", game=str(meta.get("title") or ""), context=str(meta.get("title") or ""))
+        object_key = f"clips/{job_id}/yapspawn-clip.mp4"
         output_url = await asyncio.to_thread(upload_to_storage, output, object_key)
         response = await api.post(
             f"/v1/worker/{job_id}/complete",
@@ -102,7 +110,12 @@ async def process_job(api, job):
                     "source": meta,
                     "bytes": output.stat().st_size,
                     "pipeline": "yt-dlp+ffmpeg+neon-object-storage",
-                    "selection": "first-30-seconds-preview; not AI-ranked",
+                    "selection": "audio-energy+scene-change activity heuristic; requires human review",
+                    "candidate_count": len(candidates),
+                    "selected_candidate": {"start_seconds": clip_start, "end_seconds": selected.end_seconds, "score": selected.score, "reason": selected.reason},
+                    "hook": packaging["hook"],
+                    "caption": packaging["caption"],
+                    "hashtags": packaging["hashtags"],
                     "storage_key": object_key,
                     "storage_url_expires_in_seconds": 604800,
                 },
