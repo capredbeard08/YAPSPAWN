@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, status
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -14,9 +14,9 @@ from app.adapters.discovery import search_creators
 from app.adapters.peakcut import PeakCutClient, PeakCutUnavailable
 from app.config import settings
 from app.db import engine, get_session
-from app.intelligence import creator_score
+from app.intelligence import creator_score, package_clip
 from app.models import Base, Creator, JobStatus, VideoJob
-from app.monitor import import_rising_uploads, monitor_loop
+from app.monitor import expand_creator_pool, import_rising_uploads, monitor_loop, discovery_loop
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
 
@@ -28,10 +28,11 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     STOP_MONITOR.clear()
-    task = asyncio.create_task(monitor_loop(STOP_MONITOR))
+    tasks = [asyncio.create_task(monitor_loop(STOP_MONITOR)), asyncio.create_task(discovery_loop(STOP_MONITOR))]
     yield
     STOP_MONITOR.set()
-    task.cancel()
+    for task in tasks:
+        task.cancel()
     await engine.dispose()
 
 
@@ -213,6 +214,19 @@ async def publish_job(job_id: UUID, clip_id: str, account_ids: str, now: bool = 
         raise HTTPException(503, str(exc))
 
 
+@api.post("/discovery/expand")
+async def discovery_expand():
+    try:
+        return await expand_creator_pool()
+    except PeakCutUnavailable as exc:
+        raise HTTPException(503, str(exc))
+
+
+@api.post("/intelligence/package")
+async def intelligence_package(payload: dict = Body(...)):
+    return await package_clip(str(payload.get("transcript") or ""), str(payload.get("game") or ""), str(payload.get("context") or ""))
+
+
 @api.post("/monitor/run")
 async def monitor_run():
     try:
@@ -289,6 +303,8 @@ app.include_router(api)
 app.include_router(worker)
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+if not WEB_DIR.is_dir():
+    WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 
