@@ -117,8 +117,8 @@ async def discovery_search(q:str,session:AsyncSession=Depends(get_session)):
     try: candidates=await search_creators(q.strip()[:80])
     except RuntimeError as exc: raise HTTPException(503,str(exc))
     except Exception as exc: raise HTTPException(502,"Discovery provider failed: "+type(exc).__name__)
-    known=set((await session.scalars(select(Creator.platform_creator_id))).all())
-    return [{"candidate":c,"score":creator_score(c),"already_added":c["platform_creator_id"] in known} for c in candidates]
+    known={(row.platform,row.platform_creator_id) for row in (await session.scalars(select(Creator))).all()}
+    return [{"candidate":c,"score":creator_score(c),"already_added":(c["platform"],c["platform_creator_id"]) in known} for c in candidates]
 
 @api.post("/discovery/import")
 async def discovery_import(payload:DiscoveryCandidate,session:AsyncSession=Depends(get_session)):
