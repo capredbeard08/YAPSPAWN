@@ -104,7 +104,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       ),
       const SizedBox(height: 14),
       _panel(title: 'Source platforms', subtitle: 'Where queued videos came from',
-        child: platforms.isEmpty ? const _empty('No source activity in this period yet.') : Column(children: platforms.entries.map((e) => Padding(
+        child: platforms.isEmpty ? _empty('No source activity in this period yet.') : Column(children: platforms.entries.map((e) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 7), child: Row(children: [
             Expanded(child: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w700))),
             Text(e.value.toString(), style: const TextStyle(color: studioLime, fontWeight: FontWeight.w800)),
