@@ -193,10 +193,21 @@ async def process_job(api, job):
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+async def maintain_youtube_lease(api, task_id):
+    while True:
+        await asyncio.sleep(HEARTBEAT_INTERVAL)
+        response = await api.post(
+            f"/v1/worker/youtube/{task_id}/heartbeat",
+            json={"worker_id": WORKER_ID},
+        )
+        response.raise_for_status()
+
+
 async def process_youtube_publish(api, task):
     """Upload a queued finished clip from the remote worker, not the API server."""
     task_id = task["task_id"]
     media_path = None
+    lease_task = asyncio.create_task(maintain_youtube_lease(api, task_id))
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=30.0), follow_redirects=True) as client:
             async with client.stream("GET", task["media_url"]) as response:
@@ -233,6 +244,11 @@ async def process_youtube_publish(api, task):
         except Exception as report_exc:
             logger.error("Could not report YouTube upload failure task=%s (%s)", task_id, type(report_exc).__name__)
     finally:
+        lease_task.cancel()
+        try:
+            await lease_task
+        except asyncio.CancelledError:
+            pass
         if media_path and os.path.exists(media_path):
             os.unlink(media_path)
 
