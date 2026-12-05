@@ -85,6 +85,7 @@ async def maintain_lease(api, job_id):
 async def process_job(api, job):
     job_id = job["id"]
     lease_task = asyncio.create_task(maintain_lease(api, job_id))
+    adapter = None
     work_dir = Path("/tmp/yapspawn-media") / job_id
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -150,6 +151,8 @@ async def process_job(api, job):
         )
         response.raise_for_status()
     finally:
+        if adapter is not None:
+            adapter.close()
         lease_task.cancel()
         try:
             await lease_task
