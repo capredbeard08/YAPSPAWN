@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
+from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
 from app.adapters.postiz import PostizClient, PostizUnavailable
 from app.adapters.twitch import resolve_twitch_user
 from app.config import settings
@@ -139,6 +140,10 @@ async def follow_creator(creator_id:UUID,record:bool=True,session:AsyncSession=D
 @api.post("/jobs",status_code=status.HTTP_202_ACCEPTED)
 async def create_job(payload:JobCreate,session:AsyncSession=Depends(get_session)):
     url=str(payload.source_url)
+    try:
+        YtDlpAdapter.validate_url(url)
+    except AcquisitionError as exc:
+        raise HTTPException(400,str(exc))
     existing=await session.scalar(select(VideoJob).where(VideoJob.source_url==url,VideoJob.status.in_([JobStatus.queued,JobStatus.processing,JobStatus.completed])))
     if existing: return job_out(existing)
     if payload.creator_id and not await session.get(Creator,payload.creator_id): raise HTTPException(404,"Creator not found")
