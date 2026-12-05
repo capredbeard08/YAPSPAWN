@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     app_token: str = ""
     worker_token: str = ""
     youtube_api_key: str = ""
+    twitch_client_id: str = ""
+    twitch_client_secret: str = ""
     ai_base_url: str = ""
     ai_api_key: str = ""
     ai_model: str = ""
