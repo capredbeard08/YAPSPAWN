@@ -16,7 +16,8 @@ from botocore.config import Config
 from app.config import settings
 from app.adapters.acquisition import YtDlpAdapter
 from app.adapters.clipping import ActivityClipAnalyzer
-from app.intelligence import package_clip
+from app.intelligence import package_clip, rank_clip_candidates
+from app.adapters.transcription import transcribe_candidate
 from app.monitor import discovery_loop, monitor_loop
 
 API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
@@ -88,7 +89,15 @@ async def process_job(api, job):
         candidates = await ActivityClipAnalyzer().analyze(source, float(meta.get("duration") or 0))
         if not candidates:
             raise RuntimeError("No usable clip candidates were found")
-        selected = max(candidates, key=lambda item: item.score)
+        transcripts = []
+        for candidate in candidates:
+            transcripts.append(await transcribe_candidate(
+                source, candidate.start_seconds, candidate.end_seconds-candidate.start_seconds
+            ))
+        semantic_choice = await rank_clip_candidates(candidates, transcripts, game=str(meta.get("title") or ""))
+        selected_index = semantic_choice["index"] if semantic_choice else max(range(len(candidates)), key=lambda i:candidates[i].score)
+        selected = candidates[selected_index]
+        selected_transcript = transcripts[selected_index]
         clip_start = max(0.0, selected.start_seconds)
         clip_length = max(1.0, selected.end_seconds - selected.start_seconds)
         proc = await asyncio.create_subprocess_exec(
@@ -102,7 +111,7 @@ async def process_job(api, job):
         if proc.returncode or not output.exists() or output.stat().st_size == 0:
             raise RuntimeError("FFmpeg render failed: " + stderr.decode("utf-8", "replace")[-1000:])
 
-        packaging = await package_clip("", game=str(meta.get("title") or ""), context=str(meta.get("title") or ""))
+        packaging = await package_clip(selected_transcript, game=str(meta.get("title") or ""), context=str(meta.get("title") or ""))
         object_key = f"clips/{job_id}/yapspawn-clip.mp4"
         output_url = await asyncio.to_thread(upload_to_storage, output, object_key)
         response = await api.post(
@@ -113,7 +122,9 @@ async def process_job(api, job):
                     "source": meta,
                     "bytes": output.stat().st_size,
                     "pipeline": "yt-dlp+ffmpeg+neon-object-storage",
-                    "selection": "audio-energy+scene-change activity heuristic; requires human review",
+                    "selection": "transcript-aware AI ranking" if semantic_choice else "audio-energy+scene-change activity heuristic; requires human review",
+                    "selection_reason": semantic_choice["reason"] if semantic_choice else selected.reason,
+                    "transcript": selected_transcript,
                     "candidate_count": len(candidates),
                     "selected_candidate": {"start_seconds": clip_start, "end_seconds": selected.end_seconds, "score": selected.score, "reason": selected.reason},
                     "hook": packaging["hook"],
