@@ -78,7 +78,7 @@ The worker writes the cookie file into a private temporary directory with owner-
 3. Configure the five `YOUTUBE_OAUTH_*` / `YOUTUBE_TOKEN_ENCRYPTION_KEY` environment variables above. Generate the Fernet key locally with Python's `Fernet.generate_key()`; never commit it or paste it into chat.
 4. Call `GET /v1/youtube/connect` with the YAPSPAWN app token, open the returned `authorization_url`, and grant the `youtube.upload` permission.
 5. The callback stores the refresh token encrypted in PostgreSQL. List connected channels with `GET /v1/youtube/connections`.
-6. Publish a completed stored clip with `POST /v1/jobs/{job_id}/publish/youtube`, passing `channel_id`, optional title/description/tags, and either a privacy status or a future ISO-8601 `publish_at` value. Scheduled uploads are created as private videos with YouTube's `publishAt` field.
-7. Check processing with `GET /v1/youtube/videos/{video_id}/status?channel_id=...`.
+6. Queue a completed stored clip with `POST /v1/jobs/{job_id}/publish/youtube`, passing `channel_id`, optional title/description/tags, and either a privacy status or a future ISO-8601 `publish_at` value. The API stores a durable task; the remote media worker downloads the private clip and performs the resumable upload outside the serverless request. Scheduled uploads are created as private videos with YouTube's `publishAt` field.
+7. Check task progress with `GET /v1/youtube/publish-tasks/{task_id}`. After upload, check YouTube processing with `GET /v1/youtube/videos/{video_id}/status?channel_id=...`.
 
 Uploads use YouTube's resumable upload client. A successful API upload is not the same as a fully processed or publicly viewable video; check processing status before treating publication as complete. YouTube API projects can be subject to verification and quota restrictions. No Postiz service or API key is required.
