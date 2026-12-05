@@ -34,3 +34,33 @@ async def search_creators(query):
         key = (item["platform"], item["platform_creator_id"].lower())
         if key not in seen: seen.add(key); unique.append(item)
     return unique[:30]
+
+
+DISCOVERY_TERMS = [
+    "GTA VI streamer", "GTA 6 roleplay", "GTA RP streamer", "Fortnite streamer",
+    "Minecraft streamer", "Valorant streamer", "Call of Duty streamer",
+    "gaming livestream", "variety streamer", "Twitch gaming", "Kick gaming",
+    "GTA VI live",
+]
+
+
+async def discover_many():
+    import asyncio
+    semaphore = asyncio.Semaphore(3)
+
+    async def one(term):
+        async with semaphore:
+            try:
+                return await search_creators(term)
+            except Exception:
+                return []
+
+    groups = await asyncio.gather(*(one(term) for term in DISCOVERY_TERMS))
+    merged, seen = [], set()
+    for group in groups:
+        for item in group:
+            key = (item["platform"], item["platform_creator_id"].lower())
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+    return merged
