@@ -1,5 +1,10 @@
 name: YAPSPAWN Android APK
 on:
+  push:
+    branches: [deploy/vercel-daemons-foundation]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
   pull_request:
     branches: [main]
     paths:
