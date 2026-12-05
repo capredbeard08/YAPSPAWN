@@ -1,4 +1,3 @@
-import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,21 +12,18 @@ from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
 from app.models import Base, Creator, JobStatus, VideoJob
-from app.monitor import expand_creator_pool, import_rising_uploads, monitor_loop, discovery_loop
+from app.monitor import expand_creator_pool, import_rising_uploads
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
 
-STOP_MONITOR=asyncio.Event()
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Serverless instances may start independently. Keep startup idempotent;
+    # continuous monitoring and discovery run as explicit jobs, not request
+    # process background tasks.
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    STOP_MONITOR.clear()
-    tasks=[asyncio.create_task(monitor_loop(STOP_MONITOR)),asyncio.create_task(discovery_loop(STOP_MONITOR))]
     yield
-    STOP_MONITOR.set()
-    for task in tasks: task.cancel()
     await engine.dispose()
 
 app=FastAPI(title=settings.app_name,version="0.3.0",lifespan=lifespan)
