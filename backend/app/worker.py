@@ -17,6 +17,7 @@ from app.config import settings
 from app.adapters.acquisition import YtDlpAdapter
 from app.adapters.clipping import ActivityClipAnalyzer
 from app.intelligence import package_clip
+from app.monitor import discovery_loop, monitor_loop
 
 API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
@@ -145,7 +146,12 @@ async def run():
         except NotImplementedError:
             pass
 
-    async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40) as api:
+    scheduled_tasks = [
+        asyncio.create_task(monitor_loop(STOP), name="creator-monitor"),
+        asyncio.create_task(discovery_loop(STOP), name="creator-discovery"),
+    ]
+    try:
+      async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40) as api:
         while not STOP.is_set():
             try:
                 response = await api.post("/v1/worker/claim", json={"worker_id": WORKER_ID})
@@ -183,6 +189,10 @@ async def run():
                     )
                 except asyncio.TimeoutError:
                     pass
+    finally:
+        for task in scheduled_tasks:
+            task.cancel()
+        await asyncio.gather(*scheduled_tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":
