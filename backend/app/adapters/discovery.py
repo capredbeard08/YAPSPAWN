@@ -46,6 +46,9 @@ DISCOVERY_TERMS = [
 
 async def discover_many():
     import asyncio
+    from app.adapters.peakcut import PeakCutUnavailable
+    if not settings.peakcut_base_url:
+        raise PeakCutUnavailable("Set PEAKCUT_BASE_URL before running discovery")
     semaphore = asyncio.Semaphore(3)
 
     async def one(term):
