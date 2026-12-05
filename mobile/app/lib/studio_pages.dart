@@ -64,17 +64,44 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         ],
       ),
       const SizedBox(height: 18),
-      _panel(title: 'Processing activity', subtitle: 'Jobs created over the last seven days',
-        child: SizedBox(height: 150, child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: List.generate(7, (i) => Expanded(
-          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 5), child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-            Text(days[i].toString(), style: const TextStyle(color: studioMuted, fontSize: 11)),
-            const SizedBox(height: 7),
-            AnimatedContainer(duration: const Duration(milliseconds: 250), height: 90 * days[i] / maxDay + 4,
-              decoration: BoxDecoration(color: i == 6 ? studioLime : studioPurple.withOpacity(.8), borderRadius: BorderRadius.circular(7))),
-            const SizedBox(height: 8),
-            Text(['-6d','-5d','-4d','-3d','-2d','-1d','Today'][i], style: const TextStyle(color: studioMuted, fontSize: 9)),
-          ])),
-        )))),
+      _panel(
+        title: 'Processing activity',
+        subtitle: 'Jobs created over the last seven days',
+        child: SizedBox(
+          height: 150,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: List.generate(7, (i) {
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Text(days[i].toString(),
+                          style: const TextStyle(color: studioMuted, fontSize: 11)),
+                      const SizedBox(height: 7),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 250),
+                        height: 90 * days[i] / maxDay + 4,
+                        decoration: BoxDecoration(
+                          color: i == 6 ? studioLime : studioPurple.withOpacity(.8),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        ['-6d', '-5d', '-4d', '-3d', '-2d', '-1d', 'Today'][i],
+                        style: const TextStyle(color: studioMuted, fontSize: 9),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
       const SizedBox(height: 14),
       _panel(title: 'Source platforms', subtitle: 'Where queued videos came from',
         child: platforms.isEmpty ? const _empty('No source activity in this period yet.') : Column(children: platforms.entries.map((e) => Padding(
