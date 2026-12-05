@@ -65,9 +65,7 @@ class ActivityClipAnalyzer:
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             )
             _, err = await asyncio.wait_for(audio_proc.communicate(), timeout=600)
-            if audio_proc.returncode:
-                raise ClippingError("Audio analysis failed: " + err.decode("utf-8", "replace")[-500:])
-            audio = _audio_energy(wav_path)
+            audio = _audio_energy(wav_path) if audio_proc.returncode == 0 and wav_path.exists() else []
 
         scene_proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-hide_banner", "-i", str(source), "-vf",
