@@ -174,6 +174,16 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
     return response
 
 
+@worker.post("/youtube/{task_id}/heartbeat")
+async def heartbeat_youtube_publish(task_id: UUID, payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    task = await session.get(YouTubePublishTask, task_id)
+    if task is None or task.status != "processing" or task.worker_id != payload.get("worker_id"):
+        raise HTTPException(409, "YouTube publishing task is not leased to this worker")
+    task.lease_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    await session.commit()
+    return {"ok": True}
+
+
 @worker.post("/youtube/{task_id}/complete")
 async def complete_youtube_publish(task_id: UUID, payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
     task = await session.get(YouTubePublishTask, task_id)
