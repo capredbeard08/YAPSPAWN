@@ -26,7 +26,7 @@ YAPSPAWN is a modular creator-intelligence and media operations platform.
 
 ## Current implementation boundary
 
-The yt-dlp acquisition adapter and provider boundaries are being introduced first. ClipsAI and Postiz are not yet production-connected. The legacy PeakCut code remains in the draft branch only as a compatibility path while API routes and the worker are migrated; it is not the target architecture. Do not mark a job complete or claim a clip exists until acquisition, analysis, render and output verification all succeed.
+The yt-dlp acquisition adapter and provider boundaries are being introduced first. ClipsAI and Postiz are not yet production-connected. The media workflow is implemented independently through yt-dlp and FFmpeg. Do not mark a job complete or claim a clip exists until acquisition, analysis, render and output verification all succeed.
 
 ## Deployment
 
