@@ -68,6 +68,8 @@ async def maintain_lease(api, job_id):
             json={"worker_id": WORKER_ID},
         )
         response.raise_for_status()
+        presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
+        presence.raise_for_status()
 
 
 async def process_job(api, job):
@@ -152,7 +154,15 @@ async def run():
     ]
     try:
       async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40) as api:
+        last_presence_ping = 0.0
         while not STOP.is_set():
+            if loop.time() - last_presence_ping >= 30:
+                try:
+                    presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
+                    presence.raise_for_status()
+                    last_presence_ping = loop.time()
+                except Exception:
+                    pass
             try:
                 response = await api.post("/v1/worker/claim", json={"worker_id": WORKER_ID})
                 response.raise_for_status()
