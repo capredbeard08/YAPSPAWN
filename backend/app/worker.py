@@ -196,11 +196,16 @@ async def process_job(api, job):
 async def maintain_youtube_lease(api, task_id):
     while True:
         await asyncio.sleep(HEARTBEAT_INTERVAL)
-        response = await api.post(
-            f"/v1/worker/youtube/{task_id}/heartbeat",
-            json={"worker_id": WORKER_ID},
-        )
-        response.raise_for_status()
+        try:
+            response = await api.post(
+                f"/v1/worker/youtube/{task_id}/heartbeat",
+                json={"worker_id": WORKER_ID},
+            )
+            response.raise_for_status()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("YouTube upload lease heartbeat failed task=%s (%s)", task_id, type(exc).__name__)
 
 
 async def process_youtube_publish(api, task):
