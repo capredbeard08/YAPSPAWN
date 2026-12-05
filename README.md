@@ -14,7 +14,7 @@ Phone-operated creator intelligence and clipping control plane. It discovers cre
 ## Configure
 1. Copy backend/.env.example to backend/.env.
 2. Set strong unique APP_TOKEN, WORKER_TOKEN and POSTGRES_PASSWORD.
-3. Set PEAKCUT_BASE_URL to a PeakCut server reachable from the API and worker.
+3. Set PEAKCUT_BASE_URL to a PeakCut server reachable from the API and worker (do not use localhost unless PeakCut runs in the same container).
 4. Set PEAKCUT_COOKIE to your authenticated PeakCut session cookie header. Keep it server-side; never commit it.
 5. Configure PeakCut's own AI provider. YAPSPAWN's optional model can remain unset.
 6. From repository root run: docker compose --env-file backend/.env -f backend/docker-compose.yml up --build.
