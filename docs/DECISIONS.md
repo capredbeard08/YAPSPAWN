@@ -9,7 +9,7 @@ The Android app manages and monitors work. Acquisition, transcription, analysis 
 ## ADR-003: PostgreSQL is the source of truth
 Creator records, video records, job state, review decisions and publishing metadata are persisted centrally. The initial queue is database-backed.
 
-## ADR-004: Replace PeakCut as the planned media dependency
+## ADR-004: Use independent open-source media components
 The target stack is yt-dlp for acquisition, a YAPSPAWN-owned gaming-aware analysis/ranking layer with optional ClipsAI assistance, FFmpeg for rendering, YAPSPAWN intelligence for packaging, and Postiz for publishing. Legacy PeakCut references are temporary migration debt, not an architectural dependency.
 
 ## ADR-005: Discovery differs from monitoring
