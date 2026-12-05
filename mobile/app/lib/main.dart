@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'clip_review.dart';
+import 'studio_pages.dart';
 
 const apiBase = String.fromEnvironment(
   'YAPSPAWN_API_BASE_URL',
@@ -10,7 +11,7 @@ const apiBase = String.fromEnvironment(
 );
 const storage = FlutterSecureStorage();
 const violet = Color(0xFF7652D6);
-const orange = Color(0xFFE58A52);
+const orange = Color(0xFFB8FF00);
 
 void main() => runApp(const YapspawnApp());
 
@@ -108,34 +109,34 @@ class YapspawnApp extends StatelessWidget {
           useMaterial3: true,
           colorScheme: ColorScheme.fromSeed(
             seedColor: violet,
-            brightness: Brightness.light,
-            surface: const Color(0xFFF7F6F9),
-          ).copyWith(primary: violet, secondary: orange),
-          scaffoldBackgroundColor: const Color(0xFFF7F6F9),
+            brightness: Brightness.dark,
+            surface: const Color(0xFF101115),
+          ).copyWith(primary: const Color(0xFFB8FF00), secondary: const Color(0xFF8B35FF), surface: const Color(0xFF101115)),
+          scaffoldBackgroundColor: const Color(0xFF101115),
           appBarTheme: const AppBarTheme(
-            backgroundColor: Colors.white,
-            foregroundColor: Color(0xFF241F2D),
+            backgroundColor: Color(0xFF101115),
+            foregroundColor: Colors.white,
             elevation: 0,
             centerTitle: false,
           ),
           cardTheme: CardThemeData(
-            color: Colors.white,
+            color: Color(0xFF17191F),
             elevation: 0,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
-              side: const BorderSide(color: Color(0xFFE8E3ED)),
+              side: const BorderSide(color: Color(0xFF292B33)),
             ),
           ),
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
-            fillColor: Colors.white,
+            fillColor: const Color(0xFF17191F),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(13),
-              borderSide: const BorderSide(color: Color(0xFFE8E3ED)),
+              borderSide: const BorderSide(color: Color(0xFF292B33)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(13),
-              borderSide: const BorderSide(color: Color(0xFFE8E3ED)),
+              borderSide: const BorderSide(color: Color(0xFF292B33)),
             ),
           ),
         ),
@@ -270,13 +271,13 @@ class _LoginPageState extends State<LoginPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
-                      width: 58,
-                      height: 58,
+                      width: 86,
+                      height: 86,
                       decoration: BoxDecoration(
-                        color: violet.withOpacity(.12),
+                        color: const Color(0xFFB8FF00).withOpacity(.12),
                         borderRadius: BorderRadius.circular(18),
                       ),
-                      child: const Icon(Icons.bolt_rounded, color: violet, size: 34),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.asset('assets/yapspawn_mascot.png', fit: BoxFit.cover)),
                     ),
                     const SizedBox(height: 25),
                     const Text('YAPSPAWN',
@@ -284,7 +285,7 @@ class _LoginPageState extends State<LoginPage> {
                             fontSize: 13,
                             letterSpacing: 3,
                             fontWeight: FontWeight.w800,
-                            color: violet)),
+                            color: const Color(0xFFB8FF00))),
                     const SizedBox(height: 8),
                     const Text('Your clipping command centre.',
                         style: TextStyle(fontSize: 27, fontWeight: FontWeight.w800)),
@@ -305,7 +306,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     if (error != null) ...[
                       const SizedBox(height: 10),
-                      Text(error!, style: const TextStyle(color: Colors.red)),
+                      Text(error!, style: const TextStyle(color: const Color(0xFFFF765E))),
                     ],
                     const SizedBox(height: 14),
                     SizedBox(
@@ -325,7 +326,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     const SizedBox(height: 12),
                     Text('Server: $apiBase',
-                        style: const TextStyle(fontSize: 11, color: Colors.black45)),
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF9A9DA8))),
                   ],
                 ),
               ),
@@ -567,7 +568,7 @@ class _DashboardState extends State<Dashboard> {
               Icon(icon, color: violet),
               const SizedBox(height: 12),
               Text(value, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w800)),
-              Text(label, style: const TextStyle(color: Colors.black54, fontSize: 12)),
+              Text(label, style: const TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
             ],
           ),
         ),
@@ -579,7 +580,7 @@ class _DashboardState extends State<Dashboard> {
           Row(
             children: [
               const Expanded(
-                child: Text('Operations overview',
+                child: Text('Your studio',
                     style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
               ),
               IconButton(onPressed: refresh, icon: const Icon(Icons.refresh)),
@@ -659,7 +660,7 @@ class _DashboardState extends State<Dashboard> {
           Row(
             children: [
               const Expanded(
-                  child: Text('Creator registry',
+                  child: Text('Creators',
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
               IconButton(onPressed: showAddCreatorDialog, icon: const Icon(Icons.person_add_alt_1)),
             ],
@@ -698,7 +699,7 @@ class _DashboardState extends State<Dashboard> {
           Row(
             children: [
               const Expanded(
-                  child: Text('Clip queue',
+                  child: Text('Content library',
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
               IconButton(onPressed: showQueueDialog, icon: const Icon(Icons.add)),
             ],
@@ -715,7 +716,7 @@ class _DashboardState extends State<Dashboard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(raw['source_url'] ?? 'Video job',
+                    Text(raw['metadata_json']?['title'] ?? raw['source_url'] ?? 'Video job',
                         maxLines: 2, overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 7),
@@ -723,7 +724,7 @@ class _DashboardState extends State<Dashboard> {
                       children: [
                         Chip(
                           label: Text((raw['status'] ?? 'unknown').toString().toUpperCase()),
-                          backgroundColor: const Color(0xFFF0ECF8),
+                          backgroundColor: const Color(0xFF292335),
                           side: BorderSide.none,
                         ),
                         const Spacer(),
