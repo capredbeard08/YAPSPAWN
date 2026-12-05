@@ -90,7 +90,11 @@ async def process_job(api, job):
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         adapter = YtDlpAdapter(
-            work_dir, settings.ytdlp_executable, settings.acquisition_timeout_seconds
+            work_dir,
+            settings.ytdlp_executable,
+            settings.acquisition_timeout_seconds,
+            youtube_cookies=settings.youtube_cookies,
+            youtube_cookies_b64=settings.youtube_cookies_b64,
         )
         meta = await adapter.inspect(job["source_url"])
         downloaded = await adapter.download(job["source_url"], job_id)
