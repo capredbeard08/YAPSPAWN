@@ -1,12 +1,12 @@
 name: Syncral Android APK
 on:
   push:
-    branches: [main, deploy/vercel-daemons-foundation, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
   pull_request:
-    branches: [main, deploy/vercel-daemons-foundation, feature/youtube-first-party-publishing]
+    branches: [main, feature/youtube-first-party-publishing]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
@@ -35,28 +35,28 @@ jobs:
       - name: Generate Android project files
         run: |
           mkdir -p /tmp/syncral-android
-          flutter create --platforms=android --org com.syncral --project-name syncral /tmp/syncral-android
-          sed -i 's/android:label="syncral"/android:label="Syncral"/' /tmp/syncral-android/android/app/src/main/AndroidManifest.xml
-          cp mobile/app/pubspec.yaml /tmp/syncral-android/pubspec.yaml
-          rm -rf /tmp/syncral-android/lib /tmp/syncral-android/test
-          cp -R mobile/app/lib /tmp/syncral-android/lib
-          cp -R mobile/app/test /tmp/syncral-android/test
-          mkdir -p /tmp/syncral-android/assets
-          base64 -d mobile/app/assets/yapspawn_mascot.png.b64 > /tmp/syncral-android/assets/yapspawn_mascot.png
+          flutter create --platforms=android --org com.syncral --project-name syncral /tmp/yapspawn-android
+          sed -i 's/android:label="yapspawn"/android:label="Syncral"/' /tmp/yapspawn-android/android/app/src/main/AndroidManifest.xml
+          cp mobile/app/pubspec.yaml /tmp/yapspawn-android/pubspec.yaml
+          rm -rf /tmp/yapspawn-android/lib /tmp/yapspawn-android/test
+          cp -R mobile/app/lib /tmp/yapspawn-android/lib
+          cp -R mobile/app/test /tmp/yapspawn-android/test
+          mkdir -p /tmp/yapspawn-android/assets
+          base64 -d mobile/app/assets/yapspawn_mascot.png.b64 > /tmp/yapspawn-android/assets/yapspawn_mascot.png
       - name: Resolve packages
-        working-directory: /tmp/syncral-android
+        working-directory: /tmp/yapspawn-android
         run: flutter pub get
       - name: Generate launcher icon
-        working-directory: /tmp/syncral-android
+        working-directory: /tmp/yapspawn-android
         run: dart run flutter_launcher_icons
       - name: Analyze Dart
-        working-directory: /tmp/syncral-android
+        working-directory: /tmp/yapspawn-android
         run: flutter analyze --no-pub --no-fatal-infos
       - name: Run Flutter tests
-        working-directory: /tmp/syncral-android
+        working-directory: /tmp/yapspawn-android
         run: flutter test --no-pub
       - name: Build release APK
-        working-directory: /tmp/syncral-android
+        working-directory: /tmp/yapspawn-android
         env:
           API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://yapspawn.vercel.app' }}
         run: flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
@@ -64,6 +64,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: syncral-android-apk
-          path: /tmp/syncral-android/build/app/outputs/flutter-apk/app-release.apk
+          path: /tmp/yapspawn-android/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
