@@ -26,7 +26,7 @@ def test_discovery_terms_cover_multiple_entertainment_categories():
     assert "podcast highlights" in terms
     assert "comedy creator" in terms
     assert "music commentary creator" in terms
-    assert "sports entertainment commentary" in terms
+    assert "sports commentary creator" in terms
     assert "variety gaming streamer" in terms
     assert "science explainer creator" in terms
     assert "personal finance creator" in terms
