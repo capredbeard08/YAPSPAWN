@@ -1,12 +1,12 @@
 name: YAPSPAWN Android APK
 on:
   push:
-    branches: [main]
+    branches: [main, feature/youtube-first-party-publishing]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
   pull_request:
-    branches: [main]
+    branches: [main, feature/youtube-first-party-publishing]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
