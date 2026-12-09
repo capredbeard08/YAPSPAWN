@@ -2,6 +2,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+import hashlib
+import secrets
 from zoneinfo import ZoneInfo
 from urllib.parse import urlparse, urlencode
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
@@ -18,7 +20,7 @@ from app.storage import create_playback_url
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
-from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask
+from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask, GoogleLoginCode, OwnerSession
 from app.monitor import expand_creator_pool, import_rising_uploads
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
@@ -102,7 +104,7 @@ async def google_signin_start():
 
 
 @app.get("/auth/google/callback")
-async def google_signin_callback(code: str = "", state: str = "", error: str = ""):
+async def google_signin_callback(code: str = "", state: str = "", error: str = "", session: AsyncSession = Depends(get_session)):
     if error:
         return RedirectResponse("syncral://auth?error=google_signin_cancelled")
     try:
@@ -148,10 +150,50 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
             or audience != settings.youtube_oauth_client_id
             or identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com")):
         return RedirectResponse("syncral://auth?error=google_account_not_authorised")
-    session_token = URLSafeTimedSerializer(
-        settings.youtube_oauth_state_secret, salt="syncral-owner-session"
-    ).dumps({"sub": email})
-    return RedirectResponse("syncral://auth?" + urlencode({"session": session_token}))
+    # The app receives only a short-lived, single-use code in the deep link.
+    # The actual bearer session is issued later over HTTPS POST.
+    login_code = secrets.token_urlsafe(32)
+    session.add(GoogleLoginCode(
+        code_hash=hashlib.sha256(login_code.encode()).hexdigest(),
+        owner_email=email,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+    ))
+    await session.commit()
+    return RedirectResponse("syncral://auth?" + urlencode({"code": login_code}))
+
+
+@app.post("/auth/google/exchange")
+async def google_signin_exchange(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    code = str(payload.get("code") or "").strip()
+    if not code or len(code) > 256:
+        raise HTTPException(400, "A valid sign-in code is required")
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
+    login_code = await session.get(GoogleLoginCode, code_hash)
+    now = datetime.now(timezone.utc)
+    if (login_code is None or login_code.consumed_at is not None
+            or login_code.expires_at <= now
+            or login_code.owner_email.lower() != settings.syncral_owner_email.lower()):
+        raise HTTPException(401, "Sign-in code is invalid or expired")
+    login_code.consumed_at = now
+    bearer = secrets.token_urlsafe(48)
+    session.add(OwnerSession(
+        token_hash=hashlib.sha256(bearer.encode()).hexdigest(),
+        owner_email=login_code.owner_email,
+        expires_at=now + timedelta(days=30),
+    ))
+    await session.commit()
+    return {"access_token": bearer, "token_type": "Bearer", "expires_in": 2592000}
+
+
+@api.post("/auth/logout")
+async def logout_owner_session(authorization: str | None = None, session: AsyncSession = Depends(get_session)):
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+        owner_session = await session.get(OwnerSession, hashlib.sha256(bearer.encode()).hexdigest())
+        if owner_session is not None and owner_session.revoked_at is None:
+            owner_session.revoked_at = datetime.now(timezone.utc)
+            await session.commit()
+    return {"logged_out": True}
 
 
 @app.get("/health")
