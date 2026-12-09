@@ -51,7 +51,22 @@ async def search_creators(query: str) -> list[dict]:
             pass
     return rows
 
-DISCOVERY_TERMS=["GTA VI streamer","GTA 6 roleplay","GTA RP streamer","Fortnite streamer","Minecraft streamer","Valorant streamer","Call of Duty Warzone streamer","EA Sports FC streamer","FIFA streamer","Roblox streamer","Apex Legends streamer","Rocket League streamer","Counter-Strike 2 streamer","Overwatch streamer","Rainbow Six Siege streamer","PUBG streamer","horror game streamer","racing game streamer","variety gaming streamer","gaming livestream"]
+DISCOVERY_TERMS=[
+    "variety entertainment creator", "comedy creator", "stand up comedy clips",
+    "podcast highlights", "interview highlights", "celebrity interviews",
+    "reaction creator", "viral internet moments", "movie discussion creator",
+    "TV show discussion creator", "anime discussion creator", "music commentary creator",
+    "music performance creator", "sports entertainment commentary",
+    "football entertainment creator", "basketball entertainment creator",
+    "reality television commentary", "food entertainment creator",
+    "travel entertainment vlogger", "internet culture commentary",
+    "GTA VI streamer", "GTA 6 roleplay", "GTA RP streamer", "Fortnite streamer",
+    "Minecraft streamer", "Valorant streamer", "Call of Duty Warzone streamer",
+    "EA Sports FC streamer", "FIFA streamer", "Roblox streamer", "Apex Legends streamer",
+    "Rocket League streamer", "Counter-Strike 2 streamer", "Overwatch streamer",
+    "Rainbow Six Siege streamer", "PUBG streamer", "horror game streamer",
+    "racing game streamer", "variety gaming streamer", "gaming livestream"
+]
 
 async def discover_many():
     if not settings.youtube_api_key and not (settings.twitch_client_id and settings.twitch_client_secret): return []
