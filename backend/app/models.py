@@ -80,3 +80,30 @@ class YouTubePublishTask(Base):
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SyncralControl(Base):
+    __tablename__ = "syncral_control"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default="default")
+    activated: Mapped[bool] = mapped_column(default=False)
+    paused: Mapped[bool] = mapped_column(default=False)
+    channel_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    timezone_name: Mapped[str] = mapped_column(String(80), default="Africa/Lagos")
+    daily_limit: Mapped[int] = mapped_column(default=0)
+    schedule_slots: Mapped[list] = mapped_column(JSON, default=list)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SyncralPublishSlot(Base):
+    __tablename__ = "syncral_publish_slots"
+    __table_args__ = (UniqueConstraint("channel_id", "local_date", "slot_time", name="uq_syncral_channel_date_slot"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    channel_id: Mapped[str] = mapped_column(String(255), index=True)
+    local_date: Mapped[str] = mapped_column(String(10), index=True)
+    slot_time: Mapped[str] = mapped_column(String(5))
+    status: Mapped[str] = mapped_column(String(20), default="skipped")
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("video_jobs.id", ondelete="SET NULL"), nullable=True)
+    publish_task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("youtube_publish_tasks.id", ondelete="SET NULL"), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -13,7 +13,10 @@ from googleapiclient.http import MediaFileUpload
 
 from app.config import settings
 
-YOUTUBE_SCOPES = [\n    "https://www.googleapis.com/auth/youtube.upload",\n    "https://www.googleapis.com/auth/youtube.readonly",\n]
+YOUTUBE_SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+]
 
 
 class YouTubeConfigurationError(RuntimeError):
@@ -78,7 +81,7 @@ def upload_video(credentials, file_path: str, metadata: dict) -> dict:
     """Upload a local MP4 using Google's resumable media upload protocol."""
     service = build("youtube", "v3", credentials=credentials, cache_discovery=False)
     snippet = {
-        "title": str(metadata.get("title") or "YAPSPAWN gaming clip")[:100],
+        "title": str(metadata.get("title") or "Syncral entertainment highlight")[:100],
         "description": str(metadata.get("description") or "")[:5000],
         "tags": [str(tag)[:30] for tag in (metadata.get("tags") or [])[:500]],
         "categoryId": str(metadata.get("category_id") or "20"),

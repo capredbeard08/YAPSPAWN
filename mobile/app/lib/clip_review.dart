@@ -31,7 +31,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   Map<String, String> get headers => {'Accept': 'application/json', 'X-App-Token': widget.token};
 
   Future<dynamic> api(String path, {Map<String, dynamic>? body}) async {
-    final uri = Uri.parse('\${widget.apiBase}$path');
+    final uri = Uri.parse('${widget.apiBase}$path');
     final response = body == null
         ? await http.get(uri, headers: headers)
         : await http.post(uri, headers: {...headers, 'Content-Type': 'application/json'}, body: jsonEncode(body));
@@ -39,7 +39,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
     try { data = response.body.isEmpty ? {} : jsonDecode(response.body); }
     catch (_) { data = {'detail': response.body}; }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(data is Map ? data['detail'] ?? 'Server returned HTTP \${response.statusCode}' : 'Server returned HTTP \${response.statusCode}');
+      throw Exception(data is Map ? data['detail'] ?? 'Server returned HTTP ${response.statusCode}' : 'Server returned HTTP ${response.statusCode}');
     }
     return data;
   }
@@ -47,7 +47,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   @override
   void initState() {
     super.initState();
-    title.text = (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'YAPSPAWN gaming clip').toString();
+    title.text = (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'Syncral gaming clip').toString();
     description.text = (widget.job['result_json']?['caption'] ?? '').toString();
     tags.text = (widget.job['result_json']?['hashtags'] is List ? (widget.job['result_json']?['hashtags'] as List).join(', ') : '').toString();
     loadClip();
@@ -58,7 +58,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
 
   Future<void> loadClip() async {
     try {
-      final data = await api('/v1/jobs/\${widget.job['id']}/playback');
+      final data = await api('/v1/jobs/${widget.job['id']}/playback');
       final url = data['url'] as String?;
       if (url == null || url.isEmpty) throw Exception('The server did not return a playback URL.');
       final controller = VideoPlayerController.networkUrl(Uri.parse(url));
@@ -115,7 +115,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
         'privacy_status': schedule.isNotEmpty ? 'private' : privacy,
         if (schedule.isNotEmpty) 'publish_at': schedule,
       };
-      final result = await api('/v1/jobs/\${widget.job['id']}/publish/youtube', body: payload);
+      final result = await api('/v1/jobs/${widget.job['id']}/publish/youtube', body: payload);
       if (mounted) setState(() { taskId = result['task_id']?.toString(); taskStatus = result['status']?.toString() ?? 'queued'; });
     } catch (e) { if (mounted) setState(() => error = message(e)); }
     finally { if (mounted) setState(() => busy = false); }
@@ -174,7 +174,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('No YouTube channel connected', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 5),
-              const Text('Connect your Google account to authorize YAPSPAWN to upload videos.', style: TextStyle(color: _muted, height: 1.4)),
+              const Text('Connect your Google account to authorize Syncral to upload videos.', style: TextStyle(color: _muted, height: 1.4)),
               const SizedBox(height: 12),
               FilledButton.icon(onPressed: busy ? null : connectYouTube, icon: const Icon(Icons.account_circle_outlined), label: const Text('Connect YouTube')),
             ]))

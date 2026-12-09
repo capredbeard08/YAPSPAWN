@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yapspawn/main.dart';
-import 'package:yapspawn/studio_pages.dart';
+import 'package:syncral/main.dart';
+import 'package:syncral/studio_pages.dart';
 
 void main() {
-  testWidgets('YAPSPAWN login screen renders', (tester) async {
+  testWidgets('Syncral login screen renders', (tester) async {
     await tester.pumpWidget(MaterialApp(home: LoginPage(onConnected: (_) {})));
-    expect(find.text('YAPSPAWN'), findsOneWidget);
+    expect(find.text('Syncral'), findsOneWidget);
     expect(find.text('Connect securely'), findsOneWidget);
   });
 

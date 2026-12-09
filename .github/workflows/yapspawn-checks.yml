@@ -1,10 +1,10 @@
-name: YAPSPAWN checks
+name: Syncral checks
 
 on:
   pull_request:
     branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
   push:
-    branches: [main, feature/youtube-first-party-publishing]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
 
 jobs:
   python-tests:
@@ -32,4 +32,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build media worker image
-        run: docker build -f Dockerfile -t yapspawn-worker:ci .
+        run: docker build -f Dockerfile -t syncral-worker:ci .

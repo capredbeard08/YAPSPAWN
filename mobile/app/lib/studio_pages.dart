@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 const studioLime = Color(0xFFB8FF00);
 const studioPurple = Color(0xFF8B35FF);
@@ -185,5 +188,198 @@ class PublishingPage extends StatelessWidget {
         ]),
       ),
     ]);
+  }
+}
+
+
+class AutonomyPage extends StatefulWidget {
+  const AutonomyPage({required this.apiBase, required this.token, super.key});
+  final String apiBase;
+  final String token;
+  @override
+  State<AutonomyPage> createState() => _AutonomyPageState();
+}
+
+class _AutonomyPageState extends State<AutonomyPage> {
+  Map<String, dynamic> status = {};
+  List<Map<String, dynamic>> channels = [];
+  String? selectedChannel, error;
+  bool loading = false, confirming = false;
+  List<String> scheduleTimes = [];
+  final TextEditingController timeController = TextEditingController();
+
+  Map<String, String> get headers => {'Accept':'application/json','X-App-Token':widget.token};
+
+  Future<dynamic> request(String path, {Map<String,dynamic>? body}) async {
+    final uri=Uri.parse('${widget.apiBase}$path');
+    final response=body==null
+      ? await http.get(uri,headers:headers)
+      : await http.post(uri,headers:{...headers,'Content-Type':'application/json'},body:jsonEncode(body));
+    final data=response.body.isEmpty?{}:jsonDecode(response.body);
+    if(response.statusCode<200||response.statusCode>=300) {
+      throw Exception(data is Map ? data['detail'] ?? 'HTTP ${response.statusCode}' : 'HTTP ${response.statusCode}');
+    }
+    return data;
+  }
+
+  @override
+  void initState(){super.initState();refresh();}
+
+  Future<void> refresh() async {
+    setState(()=>loading=true);
+    try {
+      final values=await Future.wait([request('/v1/autonomy/status'),request('/v1/youtube/connections')]);
+      final next=List<Map<String,dynamic>>.from((values[1] as List).map((e)=>Map<String,dynamic>.from(e)));
+      if(!mounted)return;
+      setState((){
+        status=Map<String,dynamic>.from(values[0] as Map);
+        scheduleTimes=List<String>.from(status['schedule_slots'] ?? []);
+        channels=next;
+        if(selectedChannel==null && next.isNotEmpty) selectedChannel=next.first['channel_id']?.toString();
+        if(!next.any((c)=>c['channel_id']==selectedChannel)) selectedChannel=next.isEmpty?null:next.first['channel_id']?.toString();
+        error=null;
+      });
+    } catch(e){if(mounted)setState(()=>error=e.toString());}
+    finally{if(mounted)setState(()=>loading=false);}
+  }
+
+  Future<void> connectChannel() async {
+    try {
+      final data=await request('/v1/youtube/connect');
+      final uri=Uri.parse(data['authorization_url'].toString());
+      if(!await launchUrl(uri,mode:LaunchMode.externalApplication)) throw Exception('Could not open Google authorisation');
+    } catch(e){if(mounted)setState(()=>error=e.toString());}
+  }
+
+  Future<void> activateAutonomy() async {
+    if(selectedChannel==null||!confirming)return;
+    setState(()=>loading=true);
+    try {
+      await request('/v1/autonomy/activate',body:{'confirm_activation':true,'channel_id':selectedChannel});
+      if(mounted)setState(()=>confirming=false);
+      await refresh();
+    } catch(e){if(mounted)setState(()=>error=e.toString());}
+    finally{if(mounted)setState(()=>loading=false);}
+  }
+
+  Future<void> pause(bool paused) async {
+    try {await request('/v1/autonomy/pause',body:{'paused':paused}); await refresh();}
+    catch(e){if(mounted)setState(()=>error=e.toString());}
+  }
+
+  Future<void> saveSchedule() async {
+    try {
+      await request('/v1/autonomy/schedule',body:{'schedule_slots':scheduleTimes});
+      if(mounted)setState(()=>error=null);
+      await refresh();
+    } catch(e){if(mounted)setState(()=>error=e.toString());}
+  }
+
+  void addScheduleTime() {
+    final value=timeController.text.trim();
+    final parts=value.split(':');
+    final valid=parts.length==2 && parts[0].length==2 && parts[1].length==2 &&
+      int.tryParse(parts[0])!=null && int.tryParse(parts[1])!=null &&
+      int.parse(parts[0])>=0 && int.parse(parts[0])<=23 &&
+      int.parse(parts[1])>=0 && int.parse(parts[1])<=59;
+    if(!valid) {setState(()=>error='Enter a valid 24-hour time, such as 08:30');return;}
+    if(scheduleTimes.contains(value)) {setState(()=>error='That publishing time is already on your schedule');return;}
+    setState((){scheduleTimes=[...scheduleTimes,value]..sort();timeController.clear();error=null;});
+  }
+
+  @override
+  void dispose() {timeController.dispose();super.dispose();}
+
+  @override
+  Widget build(BuildContext context) {
+    final active=status['active']==true;
+    final activated=status['activated']==true;
+    return RefreshIndicator(
+      onRefresh:refresh,
+      child:ListView(padding:const EdgeInsets.all(18),children:[
+        const Text('Autonomy',style:TextStyle(fontSize:28,fontWeight:FontWeight.w900)),
+        const SizedBox(height:5),
+        const Text('You authorise Syncral once. It handles the routine work from there.',style:TextStyle(color:studioMuted)),
+        const SizedBox(height:18),
+        Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18)),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Row(children:[
+              Icon(active?Icons.play_circle_fill:Icons.pause_circle_filled,color:active?studioLime:studioMuted,size:28),
+              const SizedBox(width:10),
+              Expanded(child:Text(active?'Autonomous operation active':activated?'Syncral is paused':'Not activated',style:const TextStyle(fontWeight:FontWeight.w900,fontSize:17))),
+              IconButton(onPressed:loading?null:refresh,icon:const Icon(Icons.refresh)),
+            ]),
+            const SizedBox(height:12),
+            Text(scheduleTimes.isEmpty?'Publishing is not scheduled':'Your schedule has '+scheduleTimes.length.toString()+' daily time(s)',style:const TextStyle(fontSize:21,fontWeight:FontWeight.w900)),
+            const SizedBox(height:5),
+            Text(scheduleTimes.isEmpty?'Syncral can prepare content, but will not publish until you add times.':'Your chosen times · Africa/Lagos',style:const TextStyle(color:studioMuted)),
+            const SizedBox(height:8),
+            const Text('You control how often Syncral publishes and exactly when. No preset timetable and no daily cap.',style:TextStyle(color:studioMuted,height:1.4)),
+          ]),
+        ),
+        const SizedBox(height:14),
+        if(!activated)...[
+          Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18)),
+            child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              const Text('One-time setup',style:TextStyle(fontWeight:FontWeight.w900,fontSize:18)),
+              const SizedBox(height:8),
+              const Text('1. Connect the YouTube channel where Syncral will publish.\n2. Choose that channel below.\n3. Explicitly authorise autonomous operation.',style:TextStyle(color:studioMuted,height:1.5)),
+              const SizedBox(height:14),
+              OutlinedButton.icon(onPressed:connectChannel,icon:const Icon(Icons.account_circle_outlined),label:const Text('Connect YouTube channel')),
+              const SizedBox(height:12),
+              DropdownButtonFormField<String>(
+                value:selectedChannel,
+                decoration:const InputDecoration(labelText:'Publishing channel'),
+                items:channels.map((c)=>DropdownMenuItem(value:c['channel_id'].toString(),child:Text(c['channel_title']?.toString()??c['channel_id'].toString(),overflow:TextOverflow.ellipsis))).toList(),
+                onChanged:(v)=>setState(()=>selectedChannel=v),
+              ),
+              CheckboxListTile(
+                contentPadding:EdgeInsets.zero,
+                value:confirming,
+                onChanged:(v)=>setState(()=>confirming=v==true),
+                title:const Text('I authorise Syncral to discover and prepare content autonomously. Publishing will follow only the schedule I configure.'),
+                controlAffinity:ListTileControlAffinity.leading,
+              ),
+              SizedBox(width:double.infinity,child:FilledButton(
+                onPressed:loading||!confirming||selectedChannel==null?null:activateAutonomy,
+                child:Text(loading?'Please wait':'Activate Syncral'),
+              )),
+            ]),
+          ),
+        ] else ...[
+          Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18)),
+            child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('Connected channel',style:TextStyle(color:studioMuted,fontSize:12)),
+              const SizedBox(height:5),
+              Text(channels.firstWhere((c)=>c['channel_id']==status['channel_id'],orElse:()=>{'channel_title':status['channel_id']})['channel_title']?.toString()??'YouTube channel',style:const TextStyle(fontWeight:FontWeight.w800)),
+              const SizedBox(height:15),
+              const Divider(height:28),
+              const Text('Your publishing schedule',style:TextStyle(fontSize:18,fontWeight:FontWeight.w900)),
+              const SizedBox(height:5),
+              const Text('Add as many daily publishing times as you want. Remove all times to stop automatic publishing while content preparation continues.',style:TextStyle(color:studioMuted,height:1.4)),
+              const SizedBox(height:12),
+              Wrap(spacing:8,runSpacing:8,children:scheduleTimes.map((time)=>InputChip(label:Text(time),onDeleted:()=>setState(()=>scheduleTimes=scheduleTimes.where((v)=>v!=time).toList()))).toList()),
+              const SizedBox(height:10),
+              Row(children:[
+                Expanded(child:TextField(controller:timeController,keyboardType:TextInputType.datetime,decoration:const InputDecoration(labelText:'Add time (24-hour)',hintText:'08:30'))),
+                const SizedBox(width:8),
+                IconButton.filled(onPressed:addScheduleTime,icon:const Icon(Icons.add)),
+              ]),
+              const SizedBox(height:10),
+              SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:loading?null:saveSchedule,icon:const Icon(Icons.save_outlined),label:const Text('Save my schedule'))),
+              const SizedBox(height:12),
+              SizedBox(width:double.infinity,child:FilledButton.icon(
+                onPressed:()=>pause(!active),
+                icon:Icon(active?Icons.pause:Icons.play_arrow),
+                label:Text(active?'Pause automation':'Resume automation'),
+              )),
+            ]),
+          ),
+        ],
+        if(error!=null)...[const SizedBox(height:12),Text(error!,style:const TextStyle(color:Color(0xFFFF765E)))],
+        const SizedBox(height:18),
+        const Text('Content territory: all entertainment categories. Discovery and processing begin only after you activate Syncral.',style:TextStyle(color:studioMuted,fontSize:12,height:1.45)),
+      ]),
+    );
   }
 }

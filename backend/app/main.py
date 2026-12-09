@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
@@ -15,7 +16,7 @@ from app.storage import create_playback_url
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
-from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence
+from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask
 from app.monitor import expand_creator_pool, import_rising_uploads
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
@@ -42,6 +43,25 @@ def creator_out(c):
         "created_at":c.created_at.isoformat(),"score":creator_score({"metadata_json":c.metadata_json or {}}),
         "monitor_supported":(c.platform=="youtube" and c.platform_creator_id.startswith("UC")) or (c.platform=="twitch" and c.platform_creator_id.isdigit() and bool(settings.twitch_client_id and settings.twitch_client_secret))}
 
+def normalize_schedule_slots(raw):
+    if not isinstance(raw,list) or len(raw)>1440:
+        raise ValueError("Provide valid daily publishing times")
+    slots=[]
+    for value in raw:
+        if not isinstance(value,str) or len(value)!=5 or value[2]!=":":
+            raise ValueError("Times must use 24-hour HH:MM format")
+        try:
+            hour,minute=map(int,value.split(":"))
+        except ValueError:
+            raise ValueError("Times must use 24-hour HH:MM format")
+        if not (0<=hour<=23 and 0<=minute<=59):
+            raise ValueError("Publishing time is outside the valid daily range")
+        if value in slots:
+            raise ValueError("Each publishing time must be unique")
+        slots.append(value)
+    return sorted(slots)
+
+
 def job_out(j):
     return {"id":str(j.id),"creator_id":str(j.creator_id) if j.creator_id else None,
         "source_platform":j.source_platform,"source_url":j.source_url,"source_video_id":j.source_video_id,
@@ -50,7 +70,7 @@ def job_out(j):
         "created_at":j.created_at.isoformat()}
 
 @app.get("/health")
-async def health(): return {"status":"ok","service":"yapspawn"}
+async def health(): return {"status":"ok","service":"syncral"}
 
 @app.get("/ready")
 async def ready(session:AsyncSession=Depends(get_session)):
@@ -70,6 +90,139 @@ async def capabilities():
         "automated_kick_facebook_monitoring": False,
     }
 
+
+@api.get("/autonomy/status")
+async def autonomy_status(session:AsyncSession=Depends(get_session)):
+    control=await session.get(SyncralControl,"default")
+    if control is None:
+        control=SyncralControl(id="default")
+        session.add(control); await session.commit(); await session.refresh(control)
+    return {"activated":control.activated,"paused":control.paused,"active":control.activated and not control.paused,
+        "channel_id":control.channel_id,"timezone":control.timezone_name,"daily_limit":len(control.schedule_slots or []),
+        "schedule_slots":control.schedule_slots or [],
+        "activated_at":control.activated_at.isoformat() if control.activated_at else None,
+        "requires_initial_authorisation":not control.activated}
+
+@api.post("/autonomy/activate")
+async def activate_autonomy(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
+    if payload.get("confirm_activation") is not True:
+        raise HTTPException(400,"Explicit activation confirmation is required")
+    channel_id=str(payload.get("channel_id") or "").strip()
+    connection=await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id==channel_id))
+    if connection is None:
+        raise HTTPException(400,"Connect your YouTube channel before activating Syncral")
+    control=await session.get(SyncralControl,"default")
+    if control is None:
+        control=SyncralControl(id="default"); session.add(control)
+    control.activated=True; control.paused=False; control.channel_id=channel_id
+    control.timezone_name="Africa/Lagos"; control.daily_limit=0
+    control.schedule_slots=[]
+    control.activated_at=datetime.now(timezone.utc)
+    await session.commit()
+    return {"activated":True,"active":True,"channel_id":channel_id,"timezone":"Africa/Lagos",
+        "daily_limit":0,"schedule_slots":control.schedule_slots}
+
+@api.post("/autonomy/schedule")
+async def update_autonomy_schedule(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
+    control=await session.scalar(select(SyncralControl).where(SyncralControl.id=="default").with_for_update())
+    if control is None or not control.activated:
+        raise HTTPException(409,"Activate Syncral before configuring its publishing schedule")
+    try:
+        slots=normalize_schedule_slots(payload.get("schedule_slots",[]))
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    control.schedule_slots=slots
+    control.daily_limit=len(slots)
+    pending=list((await session.scalars(select(SyncralPublishSlot).where(
+        SyncralPublishSlot.channel_id==control.channel_id,
+        SyncralPublishSlot.status.in_(["queued","retrying"])))).all())
+    for slot in pending:
+        if slot.slot_time not in slots and slot.publish_task_id:
+            task=await session.get(YouTubePublishTask,slot.publish_task_id)
+            if task is not None and task.status=="queued" and (task.metadata_json or {}).get("autonomous"):
+                task.status="cancelled"
+                task.failure_reason="Owner removed this publishing time from the schedule"
+                slot.status="cancelled"
+                slot.reason=task.failure_reason
+    await session.commit()
+    return {"schedule_slots":control.schedule_slots,"daily_limit":len(slots),"active":control.activated and not control.paused}
+
+
+@api.post("/autonomy/pause")
+async def pause_autonomy(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
+    control=await session.get(SyncralControl,"default")
+    if control is None or not control.activated:
+        raise HTTPException(409,"Syncral has not been activated")
+    control.paused=bool(payload.get("paused",True))
+    await session.commit()
+    return {"active":not control.paused,"paused":control.paused}
+
+@worker.post("/autonomy/tick")
+async def autonomy_tick(session:AsyncSession=Depends(get_session)):
+    control=await session.scalar(select(SyncralControl).where(SyncralControl.id=="default").with_for_update())
+    if control is None or not control.activated or control.paused or not control.channel_id:
+        return {"active":False,"queued":0,"reason":"not_activated_or_paused"}
+    channel=await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id==control.channel_id))
+    if channel is None:
+        control.paused=True; await session.commit()
+        return {"active":False,"queued":0,"reason":"youtube_connection_missing"}
+    local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
+    local_date=local_now.date().isoformat()
+    slots=control.schedule_slots or []
+    if slots == ["09:00","13:00","17:00","21:00"]:
+        slots=[]
+        control.schedule_slots=[]
+    queued=0; processed=[]
+    for slot_time in slots:
+        hour,minute=map(int,slot_time.split(":"))
+        due=local_now.replace(hour=hour,minute=minute,second=0,microsecond=0)
+        if local_now < due:
+            continue
+        exists=await session.scalar(select(SyncralPublishSlot.id).where(
+            SyncralPublishSlot.channel_id==control.channel_id,
+            SyncralPublishSlot.local_date==local_date,
+            SyncralPublishSlot.slot_time==slot_time))
+        if exists:
+            continue
+        slot=SyncralPublishSlot(channel_id=control.channel_id,local_date=local_date,slot_time=slot_time,status="skipped")
+        session.add(slot)
+        await session.flush()
+        if local_now-due > timedelta(minutes=20):
+            slot.reason="Publishing window was missed while the worker was offline"
+            processed.append({"slot":slot_time,"status":"skipped","reason":"missed_window"})
+            continue
+        candidates=list((await session.scalars(select(VideoJob).where(
+            VideoJob.status==JobStatus.completed).order_by(VideoJob.created_at.desc()).limit(100))).all())
+        selected=None
+        for candidate in candidates:
+            if not (candidate.result_json or {}).get("storage_key"):
+                continue
+            already=await session.scalar(select(YouTubePublishTask.id).where(
+                YouTubePublishTask.job_id==candidate.id,YouTubePublishTask.channel_id==control.channel_id,
+                YouTubePublishTask.status.in_(["queued","processing","completed"])))
+            if already:
+                continue
+            selected=candidate; break
+        if selected is None:
+            slot.reason="No completed, unpublished clip was ready at this publishing slot"
+            processed.append({"slot":slot_time,"status":"skipped"})
+            continue
+        result=selected.result_json or {}
+        title=str(result.get("hook") or (selected.metadata_json or {}).get("title") or "Entertainment highlight")[:100]
+        description=str(result.get("caption") or "")[:5000]
+        tags=[str(x).lstrip("#")[:30] for x in (result.get("hashtags") or [])[:30]]
+        task=YouTubePublishTask(job_id=selected.id,channel_id=control.channel_id,status="queued",
+            metadata_json={"title":title,"description":description,"tags":tags,"privacy_status":"public",
+                "notify_subscribers":False,"autonomous":True,"scheduled_slot":slot_time,"scheduled_date":local_date,"timezone":control.timezone_name})
+        session.add(task); await session.flush()
+        slot.status="queued"; slot.job_id=selected.id; slot.publish_task_id=task.id
+        slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id)})
+    await session.commit()
+    recent_slots=list((await session.scalars(select(SyncralPublishSlot).where(
+        SyncralPublishSlot.channel_id==control.channel_id,
+        SyncralPublishSlot.local_date==local_date).order_by(SyncralPublishSlot.slot_time.asc()))).all())
+    return {"active":True,"queued":queued,"date":local_date,"timezone":control.timezone_name,"slots":processed,
+        "configured_times":len(slots),"daily_published_or_queued":len(recent_slots)}
 
 @api.get("/overview")
 async def overview(session:AsyncSession=Depends(get_session)):
@@ -242,6 +395,9 @@ async def worker_ping(payload:WorkerHeartbeat,session:AsyncSession=Depends(get_s
 
 @worker.post("/claim")
 async def claim_job(payload:WorkerClaim,session:AsyncSession=Depends(get_session)):
+    control=await session.get(SyncralControl,"default")
+    if control is None or not control.activated or control.paused:
+        return None
     now=datetime.now(timezone.utc)
     query=select(VideoJob).where((VideoJob.status==JobStatus.queued)|((VideoJob.status==JobStatus.processing)&(VideoJob.lease_expires_at<now))).order_by(VideoJob.created_at.asc()).with_for_update(skip_locked=True).limit(1)
     job=await session.scalar(query)
