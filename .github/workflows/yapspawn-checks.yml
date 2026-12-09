@@ -2,9 +2,9 @@ name: YAPSPAWN checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/youtube-first-party-publishing]
   push:
-    branches: [main]
+    branches: [main, feature/youtube-first-party-publishing]
 
 jobs:
   python-tests:
