@@ -347,6 +347,9 @@ async def worker_ping(payload:WorkerHeartbeat,session:AsyncSession=Depends(get_s
 
 @worker.post("/claim")
 async def claim_job(payload:WorkerClaim,session:AsyncSession=Depends(get_session)):
+    control=await session.get(SyncralControl,"default")
+    if control is None or not control.activated or control.paused:
+        return None
     now=datetime.now(timezone.utc)
     query=select(VideoJob).where((VideoJob.status==JobStatus.queued)|((VideoJob.status==JobStatus.processing)&(VideoJob.lease_expires_at<now))).order_by(VideoJob.created_at.asc()).with_for_update(skip_locked=True).limit(1)
     job=await session.scalar(query)
