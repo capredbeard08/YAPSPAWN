@@ -281,7 +281,8 @@ async def run():
     ]
     try:
       async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40) as api:
-        last_presence_ping = 0.0\n        last_autonomy_tick = 0.0
+        last_presence_ping = 0.0
+        last_autonomy_tick = 0.0
         while not STOP.is_set():
             if loop.time() - last_presence_ping >= 30:
                 last_presence_ping = loop.time()
@@ -291,6 +292,16 @@ async def run():
                     logger.info("Worker heartbeat registered")
                 except Exception as exc:
                     logger.warning("Worker presence ping failed (%s)", type(exc).__name__)
+            if loop.time() - last_autonomy_tick >= 30:
+                last_autonomy_tick = loop.time()
+                try:
+                    tick = await api.post("/v1/worker/autonomy/tick", json={})
+                    tick.raise_for_status()
+                    tick_data = tick.json()
+                    if tick_data.get("queued"):
+                        logger.info("Autonomy queued %s scheduled post(s)", tick_data["queued"])
+                except Exception as exc:
+                    logger.warning("Autonomy scheduler tick failed (%s)", type(exc).__name__)
             try:
                 youtube_response = await api.post("/v1/worker/youtube/claim", json={"worker_id": WORKER_ID})
                 youtube_response.raise_for_status()
