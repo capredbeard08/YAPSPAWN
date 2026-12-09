@@ -205,6 +205,8 @@ class _AutonomyPageState extends State<AutonomyPage> {
   List<Map<String, dynamic>> channels = [];
   String? selectedChannel, error;
   bool loading = false, confirming = false;
+  List<String> scheduleTimes = [];
+  final TextEditingController timeController = TextEditingController();
 
   Map<String, String> get headers => {'Accept':'application/json','X-App-Token':widget.token};
 
@@ -231,6 +233,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
       if(!mounted)return;
       setState((){
         status=Map<String,dynamic>.from(values[0] as Map);
+        scheduleTimes=List<String>.from(status['schedule_slots'] ?? []);
         channels=next;
         if(selectedChannel==null && next.isNotEmpty) selectedChannel=next.first['channel_id']?.toString();
         if(!next.any((c)=>c['channel_id']==selectedChannel)) selectedChannel=next.isEmpty?null:next.first['channel_id']?.toString();
@@ -263,6 +266,29 @@ class _AutonomyPageState extends State<AutonomyPage> {
     try {await request('/v1/autonomy/pause',body:{'paused':paused}); await refresh();}
     catch(e){if(mounted)setState(()=>error=e.toString());}
   }
+
+  Future<void> saveSchedule() async {
+    try {
+      await request('/v1/autonomy/schedule',body:{'schedule_slots':scheduleTimes});
+      if(mounted)setState(()=>error=null);
+      await refresh();
+    } catch(e){if(mounted)setState(()=>error=e.toString());}
+  }
+
+  void addScheduleTime() {
+    final value=timeController.text.trim();
+    final parts=value.split(':');
+    final valid=parts.length==2 && parts[0].length==2 && parts[1].length==2 &&
+      int.tryParse(parts[0])!=null && int.tryParse(parts[1])!=null &&
+      int.parse(parts[0])>=0 && int.parse(parts[0])<=23 &&
+      int.parse(parts[1])>=0 && int.parse(parts[1])<=59;
+    if(!valid) {setState(()=>error='Enter a valid 24-hour time, such as 08:30');return;}
+    if(scheduleTimes.contains(value)) {setState(()=>error='That publishing time is already on your schedule');return;}
+    setState((){scheduleTimes=[...scheduleTimes,value]..sort();timeController.clear();error=null;});
+  }
+
+  @override
+  void dispose() {timeController.dispose();super.dispose();}
 
   @override
   Widget build(BuildContext context) {
