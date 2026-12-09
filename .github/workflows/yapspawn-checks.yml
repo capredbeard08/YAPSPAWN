@@ -2,7 +2,7 @@ name: YAPSPAWN checks
 
 on:
   pull_request:
-    branches: [main, feature/youtube-first-party-publishing]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
   push:
     branches: [main, feature/youtube-first-party-publishing]
 
