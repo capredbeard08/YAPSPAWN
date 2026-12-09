@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
-from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask
+from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask, SyncralControl
 from app.security import require_app_token, require_worker_token
 from app.storage import create_playback_url
 from app.adapters.youtube_publish import YouTubeConfigurationError, channel_identity, decrypt_credentials, encrypt_credentials, oauth_flow, video_status
@@ -163,6 +163,9 @@ async def youtube_video_status(video_id: str, channel_id: str, session: AsyncSes
 
 @worker.post("/youtube/claim")
 async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    control = await session.get(SyncralControl, "default")
+    if control is None or not control.activated or control.paused:
+        return None
     now = datetime.now(timezone.utc)
     task = await session.scalar(
         select(YouTubePublishTask)
