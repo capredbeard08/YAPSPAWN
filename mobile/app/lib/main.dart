@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:app_links/app_links.dart';
+import 'package:crypto/crypto.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -215,16 +217,19 @@ class _AppGateState extends State<AppGate> {
     final code = link.queryParameters['code'];
     if (code == null || code.isEmpty) return;
     try {
+      final verifier = await storage.read(key: 'pkce_verifier');
+      if (verifier == null || verifier.isEmpty) throw Exception('Sign-in attempt expired. Please try again.');
       final response = await http.post(
         Uri.parse('$apiBase/auth/google/exchange'),
         headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
-        body: jsonEncode({'code': code}),
+        body: jsonEncode({'code': code, 'code_verifier': verifier}),
       );
       final data = jsonDecode(response.body);
       if (response.statusCode < 200 || response.statusCode >= 300 ||
           data is! Map || data['access_token'] is! String) {
         throw Exception(data is Map ? (data['detail'] ?? 'Google sign-in could not be completed.') : 'Google sign-in could not be completed.');
       }
+      await storage.delete(key: 'pkce_verifier');
       await _connected(data['access_token'] as String);
     } catch (e) {
       if (!mounted) return;
@@ -304,7 +309,12 @@ class _LoginPageState extends State<LoginPage> {
       error = null;
     });
     try {
-      final uri = Uri.parse('$apiBase/auth/google/start');
+      final random = Random.secure();
+      final verifierBytes = List<int>.generate(32, (_) => random.nextInt(256));
+      final verifier = base64UrlEncode(verifierBytes).replaceAll('=', '');
+      final challenge = base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
+      await storage.write(key: 'pkce_verifier', value: verifier);
+      final uri = Uri.parse('$apiBase/auth/google/start').replace(queryParameters: {'code_challenge': challenge});
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened) throw Exception('Could not open Google sign-in.');
     } catch (e) {
