@@ -12,9 +12,14 @@ from app.models import Creator, VideoJob, SyncralControl
 ATOM="{http://www.w3.org/2005/Atom}"
 
 async def _autonomy_is_active():
-    async with SessionLocal() as session:
-        control=await session.get(SyncralControl,"default")
-        return bool(control and control.activated and not control.paused)
+    try:
+        async with SessionLocal() as session:
+            control=await session.get(SyncralControl,"default")
+            return bool(control and control.activated and not control.paused)
+    except Exception:
+        # The API may still be creating the control table during cold start.
+        # Keep the loops dormant and retry on their next short poll.
+        return False
 
 async def import_rising_uploads():
     async with SessionLocal() as session:
