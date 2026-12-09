@@ -51,7 +51,7 @@ def job_out(j):
         "created_at":j.created_at.isoformat()}
 
 @app.get("/health")
-async def health(): return {"status":"ok","service":"yapspawn"}
+async def health(): return {"status":"ok","service":"syncral"}
 
 @app.get("/ready")
 async def ready(session:AsyncSession=Depends(get_session)):
