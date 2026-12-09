@@ -1,7 +1,7 @@
 name: Syncral Android APK
 on:
   push:
-    branches: [main, deploy/vercel-daemons-foundation, feature/youtube-first-party-publishing]
+    branches: [main, deploy/vercel-daemons-foundation, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
