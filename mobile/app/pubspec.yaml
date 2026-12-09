@@ -1,5 +1,5 @@
-name: yapspawn
-description: YAPSPAWN Android control app for remote creator intelligence and clipping.
+name: syncral
+description: Syncral autonomous entertainment media studio.
 publish_to: "none"
 version: 0.1.0+1
 environment:
