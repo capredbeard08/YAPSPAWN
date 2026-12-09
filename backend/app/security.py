@@ -1,34 +1,38 @@
+import hashlib
 import secrets
-from datetime import timedelta
-from fastapi import Header, HTTPException
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from datetime import datetime, timezone
+from fastapi import Depends, Header, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
-
-
-def _session_serializer():
-    secret = settings.youtube_oauth_state_secret
-    if not secret:
-        raise HTTPException(503, "Google sign-in is not configured")
-    return URLSafeTimedSerializer(secret, salt="syncral-owner-session")
+from app.db import get_session
+from app.models import OwnerSession
 
 
 async def require_app_token(
     x_app_token: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
 ):
-    # New mobile clients use short-lived, signed owner sessions. The legacy
-    # X-App-Token remains supported for existing trusted clients during migration.
+    # Mobile clients use opaque, server-revocable owner sessions. Only the
+    # SHA-256 digest is stored; the bearer secret is returned once at exchange.
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
-        try:
-            claims = _session_serializer().loads(token, max_age=int(timedelta(days=30).total_seconds()))
-            if claims.get("sub") != settings.syncral_owner_email.lower():
-                raise BadSignature("wrong owner")
-            return
-        except (BadSignature, SignatureExpired, AttributeError, TypeError):
+        if not token:
+            raise HTTPException(401, "Your session is invalid. Sign in again.")
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        owner_session = await session.get(OwnerSession, token_hash)
+        now = datetime.now(timezone.utc)
+        if (
+            owner_session is None
+            or owner_session.revoked_at is not None
+            or owner_session.expires_at <= now
+            or owner_session.owner_email.lower() != settings.syncral_owner_email.lower()
+        ):
             raise HTTPException(401, "Your session has expired. Sign in again.")
+        return
+    # Retain legacy token support during migration; new APKs never use it.
     if not settings.app_token:
-        raise HTTPException(503, "APP_TOKEN is not configured")
+        raise HTTPException(503, "Google sign-in is not configured")
     if not x_app_token or not secrets.compare_digest(x_app_token, settings.app_token):
         raise HTTPException(401, "Invalid app token")
 
