@@ -60,7 +60,7 @@ async def expand_creator_pool():
         for item in candidates:
             key=(item["platform"],item["platform_creator_id"].lower())
             if key in existing: continue
-            session.add(Creator(platform=item["platform"],platform_creator_id=item["platform_creator_id"],display_name=item["display_name"],profile_url=item["profile_url"],channels=item["channels"],metadata_json=item["metadata_json"],status="discovered",monitor_enabled=False)); existing.add(key); added+=1
+            session.add(Creator(platform=item["platform"],platform_creator_id=item["platform_creator_id"],display_name=item["display_name"],profile_url=item["profile_url"],channels=item["channels"],metadata_json=item["metadata_json"],status="discovered",monitor_enabled=True)); existing.add(key); added+=1
         await session.commit()
     return {"candidates":len(candidates),"added":added}
 
