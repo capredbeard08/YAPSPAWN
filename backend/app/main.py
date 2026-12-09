@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
 from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
@@ -124,6 +124,8 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
     local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
     local_date=local_now.date().isoformat()
     slots=control.schedule_slots or ["09:00","13:00","17:00","21:00"]
+    day_start=local_now.replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
+    day_end=day_start+timedelta(days=1)
     queued=0; processed=[]
     for slot_time in slots[:min(4,max(1,control.daily_limit or 4))]:
         hour,minute=map(int,slot_time.split(":"))
@@ -142,6 +144,14 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         if local_now-due > timedelta(minutes=20):
             slot.reason="Publishing window was missed while the worker was offline"
             processed.append({"slot":slot_time,"status":"skipped","reason":"missed_window"})
+            continue
+        daily_count=await session.scalar(select(func.count(YouTubePublishTask.id)).where(
+            YouTubePublishTask.channel_id==control.channel_id,
+            YouTubePublishTask.updated_at>=day_start,YouTubePublishTask.updated_at<day_end,
+            YouTubePublishTask.status.in_(["queued","processing","completed"]))) or 0
+        if daily_count >= min(4,max(1,control.daily_limit or 4)):
+            slot.reason="Daily publishing limit has already been reached"
+            processed.append({"slot":slot_time,"status":"skipped","reason":"daily_limit"})
             continue
         candidates=list((await session.scalars(select(VideoJob).where(
             VideoJob.status==JobStatus.completed).order_by(VideoJob.created_at.desc()).limit(100))).all())
