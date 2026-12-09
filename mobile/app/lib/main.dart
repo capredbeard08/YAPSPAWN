@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:app_links/app_links.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -156,7 +159,7 @@ class Api {
     final uri = Uri.parse('$apiBase$path');
     final headers = <String, String>{
       'Accept': 'application/json',
-      'X-App-Token': token,
+      'Authorization': 'Bearer $token',
     };
     if (body != null) headers['Content-Type'] = 'application/json';
     late http.Response response;
@@ -190,15 +193,30 @@ class AppGate extends StatefulWidget {
 class _AppGateState extends State<AppGate> {
   String? token;
   bool loading = true;
+  final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSubscription;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _linkSubscription = _appLinks.uriLinkStream.listen(_handleAuthLink);
+    _appLinks.getInitialLink().then((link) {
+      if (link != null) _handleAuthLink(link);
+    });
+  }
+
+  void _handleAuthLink(Uri link) async {
+    if (link.scheme != 'syncral' || link.host != 'auth') return;
+    final session = link.queryParameters['session'];
+    if (session == null || session.isEmpty) return;
+    await _connected(session);
   }
 
   Future<void> _load() async {
-    final saved = await storage.read(key: 'app_token');
+    // Remove the old manually-entered app token key; new sessions are separate.
+    await storage.delete(key: 'app_session');
+    final saved = await storage.read(key: 'app_session');
     if (!mounted) return;
     setState(() {
       token = saved;
@@ -207,7 +225,7 @@ class _AppGateState extends State<AppGate> {
   }
 
   Future<void> _connected(String value) async {
-    await storage.write(key: 'app_token', value: value);
+    await storage.write(key: 'app_session', value: value);
     if (!mounted) return;
     setState(() => token = value);
   }
@@ -216,6 +234,12 @@ class _AppGateState extends State<AppGate> {
     await storage.delete(key: 'app_token');
     if (!mounted) return;
     setState(() => token = null);
+  }
+
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
   }
 
   @override
@@ -238,25 +262,20 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final controller = TextEditingController();
   bool busy = false;
   String? error;
 
   Future<void> connect() async {
-    final value = controller.text.trim();
-    if (value.isEmpty) {
-      setState(() => error = 'Enter your app token.');
-      return;
-    }
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      await Api(value).request('/v1/overview');
-      widget.onConnected(value);
+      final uri = Uri.parse('$apiBase/auth/google/start');
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) throw Exception('Could not open Google sign-in.');
     } catch (e) {
-      setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -298,14 +317,9 @@ class _LoginPageState extends State<LoginPage> {
                       style: TextStyle(color: Colors.black54, height: 1.5),
                     ),
                     const SizedBox(height: 25),
-                    TextField(
-                      controller: controller,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Private app token',
-                        prefixIcon: Icon(Icons.key_rounded),
-                      ),
-                      onSubmitted: (_) => connect(),
+                    const Text(
+                      'Sign in with your authorised Google account. Your session stays securely on this device.',
+                      style: TextStyle(color: Colors.white70, height: 1.5),
                     ),
                     if (error != null) ...[
                       const SizedBox(height: 10),
@@ -323,13 +337,11 @@ class _LoginPageState extends State<LoginPage> {
                                   height: 18,
                                   width: 18,
                                   child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Text('Connect securely'),
+                              : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.login), SizedBox(width: 9), Text('Continue with Google')]),
                         ),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Text('Server: $apiBase',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF9A9DA8))),
                   ],
                 ),
               ),
