@@ -1,4 +1,7 @@
-import 'dart:convert';\nimport 'package:flutter/material.dart';\nimport 'package:http/http.dart' as http;\nimport 'package:url_launcher/url_launcher.dart';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 const studioLime = Color(0xFFB8FF00);
 const studioPurple = Color(0xFF8B35FF);
