@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+import base64
 import hashlib
 import secrets
 from zoneinfo import ZoneInfo
@@ -180,7 +181,7 @@ async def google_signin_exchange(payload: dict = Body(...), session: AsyncSessio
     if (login_code is None or login_code.consumed_at is not None
             or login_code.expires_at <= now
             or login_code.owner_email.lower() != settings.syncral_owner_email.lower()
-            or not secrets.compare_digest(login_code.code_challenge, __import__("base64").urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("="))):
+            or not secrets.compare_digest(login_code.code_challenge, base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("="))):
         raise HTTPException(401, "Sign-in code is invalid or expired")
     login_code.consumed_at = now
     bearer = secrets.token_urlsafe(48)
