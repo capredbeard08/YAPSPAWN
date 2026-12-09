@@ -8,7 +8,7 @@ import 'studio_pages.dart';
 const apiBase = String.fromEnvironment(
   'SYNCRAL_API_BASE_URL',
   defaultValue: String.fromEnvironment(
-    'Syncral_API_BASE_URL',
+    'YAPSPAWN_API_BASE_URL',
     defaultValue: 'https://yapspawn.vercel.app',
   ),
 );
@@ -91,6 +91,7 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white60, fontSize: 9, letterSpacing: 1.5),
                   ),
+                  AutonomyPage(apiBase: apiBase, token: widget.token),
                 ],
               ),
             ),
@@ -818,7 +819,8 @@ class _DashboardState extends State<Dashboard> {
             NavigationDestination(icon: Icon(Icons.query_stats_outlined), selectedIcon: Icon(Icons.query_stats_rounded), label: 'Analytics'),
             NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people_rounded), label: 'Creators'),
             NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library_rounded), label: 'Content'),
-            NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded), label: 'Publish'),\n            NavigationDestination(icon: Icon(Icons.smart_toy_outlined), selectedIcon: Icon(Icons.smart_toy_rounded), label: 'Autonomy'),
+            NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded), label: 'Publish'),
+            NavigationDestination(icon: Icon(Icons.smart_toy_outlined), selectedIcon: Icon(Icons.smart_toy_rounded), label: 'Autonomy'),
           ],
         ),
       );
