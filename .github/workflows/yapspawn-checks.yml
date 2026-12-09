@@ -2,9 +2,9 @@ name: Syncral checks
 
 on:
   pull_request:
-    branches: [main, deploy/vercel-daemons-foundation, feature/youtube-first-party-publishing]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
   push:
-    branches: [main, deploy/vercel-daemons-foundation, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
 
 jobs:
   python-tests:
