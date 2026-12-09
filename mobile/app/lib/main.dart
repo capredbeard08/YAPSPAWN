@@ -199,11 +199,15 @@ class _AppGateState extends State<AppGate> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    await _load();
+    if (!mounted) return;
     _linkSubscription = _appLinks.uriLinkStream.listen(_handleAuthLink);
-    _appLinks.getInitialLink().then((link) {
-      if (link != null) _handleAuthLink(link);
-    });
+    final initialLink = await _appLinks.getInitialLink();
+    if (initialLink != null) _handleAuthLink(initialLink);
   }
 
   void _handleAuthLink(Uri link) async {
@@ -214,8 +218,9 @@ class _AppGateState extends State<AppGate> {
   }
 
   Future<void> _load() async {
-    // Remove the old manually-entered app token key; new sessions are separate.
-    await storage.delete(key: 'app_session');
+    // Remove the old manually-entered app token; new sessions use a signed
+    // Google owner session and are stored separately.
+    await storage.delete(key: 'app_token');
     final saved = await storage.read(key: 'app_session');
     if (!mounted) return;
     setState(() {
@@ -231,7 +236,7 @@ class _AppGateState extends State<AppGate> {
   }
 
   Future<void> _logout() async {
-    await storage.delete(key: 'app_token');
+    await storage.delete(key: 'app_session');
     if (!mounted) return;
     setState(() => token = null);
   }
