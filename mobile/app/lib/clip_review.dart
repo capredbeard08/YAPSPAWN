@@ -28,7 +28,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   final publishAt = TextEditingController();
   String privacy = 'public';
 
-  Map<String, String> get headers => {'Accept': 'application/json', 'X-App-Token': widget.token};
+  Map<String, String> get headers => {'Accept': 'application/json', 'Authorization': 'Bearer ${widget.token}'};
 
   Future<dynamic> api(String path, {Map<String, dynamic>? body}) async {
     final uri = Uri.parse('${widget.apiBase}$path');
