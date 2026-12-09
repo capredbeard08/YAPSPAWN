@@ -9,7 +9,7 @@ const apiBase = String.fromEnvironment(
   'SYNCRAL_API_BASE_URL',
   defaultValue: String.fromEnvironment(
     'YAPSPAWN_API_BASE_URL',
-    defaultValue: 'https://yapspawn.vercel.app',
+    defaultValue: 'https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app',
   ),
 );
 const storage = FlutterSecureStorage();
