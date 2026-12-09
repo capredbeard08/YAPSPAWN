@@ -28,6 +28,9 @@ def test_discovery_terms_cover_multiple_entertainment_categories():
     assert "music commentary creator" in terms
     assert "sports entertainment commentary" in terms
     assert "variety gaming streamer" in terms
+    assert "science explainer creator" in terms
+    assert "personal finance creator" in terms
+    assert "beauty creator" in terms
 
 def test_schedule_accepts_user_defined_count_and_sorts_times():
     assert normalize_schedule_slots(["21:15", "07:30", "12:00"]) == ["07:30", "12:00", "21:15"]
