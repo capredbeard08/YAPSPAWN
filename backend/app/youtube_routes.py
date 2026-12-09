@@ -180,6 +180,19 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
     )
     if task is None:
         return None
+    metadata = task.metadata_json or {}
+    if metadata.get("autonomous"):
+        control = await session.get(SyncralControl, "default")
+        slot_time = metadata.get("scheduled_slot")
+        if control is None or not control.activated or control.paused or slot_time not in (control.schedule_slots or []):
+            task.status = "cancelled"
+            task.failure_reason = "Owner has paused Syncral or removed this publishing time"
+            slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
+            if slot is not None:
+                slot.status = "cancelled"
+                slot.reason = task.failure_reason
+            await session.commit()
+            return None
     connection = await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id == task.channel_id))
     job = await session.get(VideoJob, task.job_id)
     if connection is None or job is None or not (job.result_json or {}).get("storage_key"):
