@@ -248,7 +248,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
     } catch(e){if(mounted)setState(()=>error=e.toString());}
   }
 
-  Future<void> activate() async {
+  Future<void> activateAutonomy() async {
     if(selectedChannel==null||!confirming)return;
     setState(()=>loading=true);
     try {
@@ -315,7 +315,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
                 controlAffinity:ListTileControlAffinity.leading,
               ),
               SizedBox(width:double.infinity,child:FilledButton(
-                onPressed:loading||!confirming||selectedChannel==null?null:activate,
+                onPressed:loading||!confirming||selectedChannel==null?null:activateAutonomy,
                 child:Text(loading?'Please wait':'Activate Syncral'),
               )),
             ]),
