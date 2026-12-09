@@ -378,7 +378,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
         ],
         if(error!=null)...[const SizedBox(height:12),Text(error!,style:const TextStyle(color:Color(0xFFFF765E)))],
         const SizedBox(height:18),
-        const Text('Content territory: all entertainment categories. Discovery and processing begin only after you activate Syncral.',style:TextStyle(color:studioMuted,fontSize:12,height:1.45)),
+        const Text('Content territory: all categories — entertainment, education, technology, business, lifestyle, news, sports and more. Discovery and processing begin only after you activate Syncral.',style:TextStyle(color:studioMuted,fontSize:12,height:1.45)),
       ]),
     );
   }
