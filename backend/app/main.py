@@ -3,11 +3,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
+import httpx
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
 from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
@@ -68,6 +70,89 @@ def job_out(j):
         "status":j.status.value,"attempts":j.attempts,"failure_reason":j.failure_reason,
         "output_url":j.output_url,"metadata_json":j.metadata_json or {},"result_json":j.result_json or {},
         "created_at":j.created_at.isoformat()}
+
+
+# Google owner sign-in. The mobile app opens /auth/google/start in the system
+# browser; Google returns here, then a one-time app session is handed back by
+# the Syncral deep link. No app token is embedded in the APK.
+def _google_state_serializer():
+    secret = settings.youtube_oauth_state_secret
+    if not secret:
+        raise HTTPException(503, "Google sign-in is not configured")
+    return URLSafeTimedSerializer(secret, salt="syncral-google-oauth-state")
+
+
+@app.get("/auth/google/start")
+async def google_signin_start():
+    if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
+            and settings.google_signin_redirect_uri and settings.syncral_owner_email
+            and settings.youtube_oauth_state_secret):
+        raise HTTPException(503, "Google sign-in configuration is incomplete")
+    state = _google_state_serializer().dumps({"purpose": "syncral-login"})
+    params = {
+        "client_id": settings.youtube_oauth_client_id,
+        "redirect_uri": settings.google_signin_redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+        "access_type": "online",
+    }
+    return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params))
+
+
+@app.get("/auth/google/callback")
+async def google_signin_callback(code: str = "", state: str = "", error: str = ""):
+    if error:
+        return RedirectResponse("syncral://auth?error=google_signin_cancelled")
+    try:
+        state_claims = _google_state_serializer().loads(state, max_age=600)
+        if state_claims.get("purpose") != "syncral-login":
+            raise BadSignature("invalid purpose")
+    except (BadSignature, SignatureExpired):
+        return RedirectResponse("syncral://auth?error=signin_state_expired")
+    if not code:
+        return RedirectResponse("syncral://auth?error=missing_authorization_code")
+    if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
+            and settings.google_signin_redirect_uri and settings.syncral_owner_email):
+        return RedirectResponse("syncral://auth?error=signin_not_configured")
+    async with httpx.AsyncClient(timeout=20) as client:
+        token_response = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": settings.youtube_oauth_client_id,
+                "client_secret": settings.youtube_oauth_client_secret,
+                "redirect_uri": settings.google_signin_redirect_uri,
+                "grant_type": "authorization_code",
+            },
+            headers={"Accept": "application/json"},
+        )
+        if token_response.status_code != 200:
+            return RedirectResponse("syncral://auth?error=google_token_exchange_failed")
+        token_data = token_response.json()
+        id_token = token_data.get("id_token")
+        if not id_token:
+            return RedirectResponse("syncral://auth?error=google_identity_missing")
+        identity_response = await client.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"id_token": id_token},
+        )
+        if identity_response.status_code != 200:
+            return RedirectResponse("syncral://auth?error=google_identity_invalid")
+        identity = identity_response.json()
+    email = str(identity.get("email") or "").lower()
+    audience = identity.get("aud")
+    if (email != settings.syncral_owner_email.lower()
+            or identity.get("email_verified") not in (True, "true")
+            or audience != settings.youtube_oauth_client_id
+            or identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com")):
+        return RedirectResponse("syncral://auth?error=google_account_not_authorised")
+    session_token = URLSafeTimedSerializer(
+        settings.youtube_oauth_state_secret, salt="syncral-owner-session"
+    ).dumps({"sub": email})
+    return RedirectResponse("syncral://auth?" + urlencode({"session": session_token}))
+
 
 @app.get("/health")
 async def health(): return {"status":"ok","service":"syncral"}
