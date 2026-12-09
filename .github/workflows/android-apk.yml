@@ -43,7 +43,7 @@ jobs:
           import xml.etree.ElementTree as ET
           p = Path('/tmp/syncral-android/android/app/src/main/AndroidManifest.xml')
           manifest = p.read_text()
-          pattern = re.compile(r'(<activity\\b(?=[^>]*android:name="[^"]*MainActivity")[^>]*>)(.*?)(</activity>)', re.S)
+          pattern = re.compile(r'(<activity\b(?=[^>]*android:name="[^"]*MainActivity")[^>]*>)(.*?)(</activity>)', re.S)
           match = pattern.search(manifest)
           if not match:
               raise SystemExit('MainActivity element not found in generated Android manifest')
@@ -59,8 +59,12 @@ jobs:
               '''
               manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
           p.write_text(manifest)
-          ET.parse(p)
-          if 'android:name="flutterEmbedding" android:value="2"' not in manifest:
+          root = ET.parse(p).getroot()
+          android = '{http://schemas.android.com/apk/res/android}'
+          embedding = [node for node in root.iter('meta-data')
+                       if node.get(android + 'name') == 'flutterEmbedding'
+                       and node.get(android + 'value') == '2']
+          if not embedding:
               raise SystemExit('Generated manifest is missing Flutter embedding v2 metadata')
           PY
           cp mobile/app/pubspec.yaml /tmp/syncral-android/pubspec.yaml
