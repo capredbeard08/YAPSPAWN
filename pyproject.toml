@@ -1,7 +1,7 @@
 [project]
-name = "yapspawn"
+name = "syncral"
 version = "0.1.0"
-description = "YAPSPAWN gaming creator clipping backend"
+description = "Syncral autonomous entertainment media engine"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
