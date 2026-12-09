@@ -47,7 +47,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   @override
   void initState() {
     super.initState();
-    title.text = (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'YAPSPAWN gaming clip').toString();
+    title.text = (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'Syncral gaming clip').toString();
     description.text = (widget.job['result_json']?['caption'] ?? '').toString();
     tags.text = (widget.job['result_json']?['hashtags'] is List ? (widget.job['result_json']?['hashtags'] as List).join(', ') : '').toString();
     loadClip();
@@ -174,7 +174,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('No YouTube channel connected', style: TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 5),
-              const Text('Connect your Google account to authorize YAPSPAWN to upload videos.', style: TextStyle(color: _muted, height: 1.4)),
+              const Text('Connect your Google account to authorize Syncral to upload videos.', style: TextStyle(color: _muted, height: 1.4)),
               const SizedBox(height: 12),
               FilledButton.icon(onPressed: busy ? null : connectYouTube, icon: const Icon(Icons.account_circle_outlined), label: const Text('Connect YouTube')),
             ]))
