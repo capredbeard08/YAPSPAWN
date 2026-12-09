@@ -91,7 +91,6 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white60, fontSize: 9, letterSpacing: 1.5),
                   ),
-                  AutonomyPage(apiBase: apiBase, token: widget.token),
                 ],
               ),
             ),
@@ -807,6 +806,7 @@ class _DashboardState extends State<Dashboard> {
                       builder: (_) => ClipReviewScreen(apiBase: apiBase, token: widget.token, job: job),
                     )),
                   ),
+                  AutonomyPage(apiBase: apiBase, token: widget.token),
                 ],
               ),
         bottomNavigationBar: NavigationBar(
