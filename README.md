@@ -37,7 +37,7 @@ Set Vercel Production environment variables before production activation:
 - `DATABASE_URL`
 - `Syncral_API_URL`
 - `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_S3_BUCKET`
-- `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REDIRECT_URI` (for example `https://YOUR_API_HOST/v1/youtube/oauth/callback`)
+- `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REDIRECT_URI` (for example `https://YOUR_API_HOST/oauth/youtube/callback`)
 - `YOUTUBE_OAUTH_STATE_SECRET` (long random secret)
 - `YOUTUBE_TOKEN_ENCRYPTION_KEY` (generate once with `Fernet.generate_key()`; keep stable or stored tokens cannot be decrypted)
 
