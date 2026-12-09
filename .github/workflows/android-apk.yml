@@ -14,8 +14,7 @@ on:
     inputs:
       api_base_url:
         description: API base URL embedded in the APK
-        required: false
-        default: https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app
+        required: true
 concurrency:
   group: syncral-android-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -88,8 +87,13 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app' }}
-        run: flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://syncral.invalid' }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -z "$API_BASE_URL" ]; then
+            echo "Set api_base_url to the public test backend URL before building a test APK."
+            exit 1
+          fi
+          flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
