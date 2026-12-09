@@ -28,7 +28,7 @@ from app.adapters.youtube_publish import decrypt_credentials, upload_video
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("syncral.worker")
 
-API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
+API_URL = os.getenv("SYNCRAL_API_URL", os.getenv("YAPSPAWN_API_URL", "")).rstrip("/")
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
 HEARTBEAT_INTERVAL = 30
 STOP = asyncio.Event()
