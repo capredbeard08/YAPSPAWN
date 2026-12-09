@@ -124,7 +124,7 @@ async def activate_autonomy(payload:dict=Body(...),session:AsyncSession=Depends(
 
 @api.post("/autonomy/schedule")
 async def update_autonomy_schedule(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
-    control=await session.get(SyncralControl,"default")
+    control=await session.scalar(select(SyncralControl).where(SyncralControl.id=="default").with_for_update())
     if control is None or not control.activated:
         raise HTTPException(409,"Activate Syncral before configuring its publishing schedule")
     try:
@@ -148,7 +148,7 @@ async def pause_autonomy(payload:dict=Body(...),session:AsyncSession=Depends(get
 
 @worker.post("/autonomy/tick")
 async def autonomy_tick(session:AsyncSession=Depends(get_session)):
-    control=await session.get(SyncralControl,"default")
+    control=await session.scalar(select(SyncralControl).where(SyncralControl.id=="default").with_for_update())
     if control is None or not control.activated or control.paused or not control.channel_id:
         return {"active":False,"queued":0,"reason":"not_activated_or_paused"}
     channel=await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id==control.channel_id))
