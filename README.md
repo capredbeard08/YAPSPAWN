@@ -88,7 +88,7 @@ Uploads use YouTube's resumable upload client. A successful API upload is not th
 
 - Owner activation is explicit and one-time: connect a YouTube channel, select it in the app, and confirm autonomous operation.
 - Before activation, creator discovery, source monitoring, job processing and YouTube publishing remain gated off.
-- After activation, the remote worker checks a timezone-aware Africa/Lagos schedule at 09:00, 13:00, 17:00 and 21:00.
+- After activation, Syncral prepares content in the background. Publishing is disabled until the owner saves a schedule; the owner chooses every daily publishing time and therefore controls the number of posts. An empty schedule means no automatic publishing. There is no preset four-post timetable or daily quota.
 - Four is a hard daily maximum, not a quota. A slot is skipped when no completed, unpublished clip is available.
 - The owner can pause and resume autonomous operation from the Android command centre.
 - The initial implementation uses the existing YouTube/Twitch discovery and monitoring providers. All-entertainment classification and additional source/provider coverage remain separate implementation work; the UI must not imply that every category is already supported.
