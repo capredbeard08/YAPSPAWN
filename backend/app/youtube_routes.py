@@ -1,13 +1,12 @@
 """First-party YouTube OAuth and durable publishing queue."""
 import asyncio
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -107,18 +106,6 @@ async def publish_youtube(job_id: UUID, payload: dict = Body(...), session: Asyn
     if existing:
         return {"task_id": str(existing.id), "status": existing.status, "video_id": existing.video_id, "already_queued": True}
 
-    local_now = datetime.now(ZoneInfo("Africa/Lagos"))
-    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    day_end = day_start + timedelta(days=1)
-    daily_count = await session.scalar(select(func.count(YouTubePublishTask.id)).where(
-        YouTubePublishTask.channel_id == channel_id,
-        YouTubePublishTask.updated_at >= day_start,
-        YouTubePublishTask.updated_at < day_end,
-        YouTubePublishTask.status.in_(["queued", "processing", "completed"]),
-    )) or 0
-    if daily_count >= 4:
-        raise HTTPException(409, "Syncral's four-post daily limit has been reached")
-
     publish_at = payload.get("publish_at")
     if publish_at:
         try:
@@ -192,17 +179,6 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
         .with_for_update(skip_locked=True).limit(1)
     )
     if task is None:
-        return None
-    local_now = datetime.now(ZoneInfo("Africa/Lagos"))
-    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
-    day_end = day_start + timedelta(days=1)
-    active_today = await session.scalar(select(func.count(YouTubePublishTask.id)).where(
-        YouTubePublishTask.channel_id == task.channel_id,
-        YouTubePublishTask.updated_at >= day_start,
-        YouTubePublishTask.updated_at < day_end,
-        YouTubePublishTask.status.in_(["processing", "completed"]),
-    )) or 0
-    if active_today >= 4:
         return None
     connection = await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id == task.channel_id))
     job = await session.get(VideoJob, task.job_id)
