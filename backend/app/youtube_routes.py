@@ -40,6 +40,7 @@ async def youtube_connect():
         raise HTTPException(503, str(exc))
 
 
+@public.get("/oauth/youtube/callback")
 @public.get("/v1/youtube/oauth/callback")
 async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = Depends(get_session)):
     try:
@@ -84,6 +85,9 @@ async def youtube_disconnect(channel_id: str, session: AsyncSession = Depends(ge
 
 @protected.post("/jobs/{job_id}/publish/youtube", status_code=202)
 async def publish_youtube(job_id: UUID, payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    control = await session.get(SyncralControl, "default")
+    if control is None or not control.activated or control.paused:
+        raise HTTPException(409, "Activate Syncral before publishing")
     job = await session.get(VideoJob, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
