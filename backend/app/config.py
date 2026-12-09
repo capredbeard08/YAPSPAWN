@@ -5,6 +5,8 @@ class Settings(BaseSettings):
     app_name: str = "Syncral"
     database_url: str = "postgresql+asyncpg://yapspawn:yapspawn@localhost:5432/yapspawn"
     app_token: str = ""
+    syncral_owner_email: str = ""
+    google_signin_redirect_uri: str = ""
     worker_token: str = ""
     youtube_api_key: str = ""
     youtube_oauth_client_id: str = ""
