@@ -139,6 +139,10 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         slot=SyncralPublishSlot(channel_id=control.channel_id,local_date=local_date,slot_time=slot_time,status="skipped")
         session.add(slot)
         await session.flush()
+        if local_now-due > timedelta(minutes=20):
+            slot.reason="Publishing window was missed while the worker was offline"
+            processed.append({"slot":slot_time,"status":"skipped","reason":"missed_window"})
+            continue
         candidates=list((await session.scalars(select(VideoJob).where(
             VideoJob.status==JobStatus.completed).order_by(VideoJob.created_at.desc()).limit(100))).all())
         selected=None
@@ -166,7 +170,11 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         slot.status="queued"; slot.job_id=selected.id; slot.publish_task_id=task.id
         slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id)})
     await session.commit()
-    return {"active":True,"queued":queued,"date":local_date,"timezone":control.timezone_name,"slots":processed}
+    recent_slots=list((await session.scalars(select(SyncralPublishSlot).where(
+        SyncralPublishSlot.channel_id==control.channel_id,
+        SyncralPublishSlot.local_date==local_date).order_by(SyncralPublishSlot.slot_time.asc()))).all())
+    return {"active":True,"queued":queued,"date":local_date,"timezone":control.timezone_name,"slots":processed,
+        "daily_published_or_queued":len(recent_slots)}
 
 @api.get("/overview")
 async def overview(session:AsyncSession=Depends(get_session)):
