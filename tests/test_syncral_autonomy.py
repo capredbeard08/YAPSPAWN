@@ -3,12 +3,12 @@ from app.main import app
 from app.models import SyncralControl
 
 
-def test_syncral_control_defaults_to_inactive_with_four_daily_slots():
+def test_syncral_control_defaults_to_inactive_with_no_publishing_schedule():
     columns = SyncralControl.__table__.columns
     assert columns["activated"].default.arg is False
     assert columns["paused"].default.arg is False
-    assert columns["daily_limit"].default.arg == 4
-    assert columns["schedule_slots"].default.arg(None) == ["09:00", "13:00", "17:00", "21:00"]
+    assert columns["daily_limit"].default.arg == 0
+    assert columns["schedule_slots"].default.arg(None) == []
     assert columns["timezone_name"].default.arg == "Africa/Lagos"
 
 
@@ -17,6 +17,7 @@ def test_autonomy_endpoints_are_registered():
     assert "/v1/autonomy/status" in paths
     assert "/v1/autonomy/activate" in paths
     assert "/v1/autonomy/pause" in paths
+    assert "/v1/autonomy/schedule" in paths
     assert "/v1/worker/autonomy/tick" in paths
 
 
