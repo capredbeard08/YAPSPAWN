@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
     aws_region: str = "us-east-2"
-    aws_s3_bucket: str = "syncral-media"
+    aws_s3_bucket: str = "yapspawn-media"
     transcription_base_url: str = ""
     transcription_api_key: str = ""
     transcription_model: str = ""
