@@ -210,11 +210,28 @@ class _AppGateState extends State<AppGate> {
     if (initialLink != null) _handleAuthLink(initialLink);
   }
 
-  void _handleAuthLink(Uri link) async {
+  Future<void> _handleAuthLink(Uri link) async {
     if (link.scheme != 'syncral' || link.host != 'auth') return;
-    final session = link.queryParameters['session'];
-    if (session == null || session.isEmpty) return;
-    await _connected(session);
+    final code = link.queryParameters['code'];
+    if (code == null || code.isEmpty) return;
+    try {
+      final response = await http.post(
+        Uri.parse('$apiBase/auth/google/exchange'),
+        headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+        body: jsonEncode({'code': code}),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300 ||
+          data is! Map || data['access_token'] is! String) {
+        throw Exception(data is Map ? (data['detail'] ?? 'Google sign-in could not be completed.') : 'Google sign-in could not be completed.');
+      }
+      await _connected(data['access_token'] as String);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
   }
 
   Future<void> _load() async {
@@ -236,6 +253,17 @@ class _AppGateState extends State<AppGate> {
   }
 
   Future<void> _logout() async {
+    final current = token;
+    if (current != null && current.isNotEmpty) {
+      try {
+        await http.post(
+          Uri.parse('$apiBase/v1/auth/logout'),
+          headers: {'Authorization': 'Bearer $current', 'Accept': 'application/json'},
+        );
+      } catch (_) {
+        // Local logout must still complete if the server is unreachable.
+      }
+    }
     await storage.delete(key: 'app_session');
     if (!mounted) return;
     setState(() => token = null);
