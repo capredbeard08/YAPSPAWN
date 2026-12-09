@@ -1,17 +1,18 @@
 """First-party YouTube OAuth and durable publishing queue."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
-from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask, SyncralControl
+from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask, SyncralControl, SyncralPublishSlot
 from app.security import require_app_token, require_worker_token
 from app.storage import create_playback_url
 from app.adapters.youtube_publish import YouTubeConfigurationError, channel_identity, decrypt_credentials, encrypt_credentials, oauth_flow, video_status
@@ -106,6 +107,18 @@ async def publish_youtube(job_id: UUID, payload: dict = Body(...), session: Asyn
     if existing:
         return {"task_id": str(existing.id), "status": existing.status, "video_id": existing.video_id, "already_queued": True}
 
+    local_now = datetime.now(ZoneInfo("Africa/Lagos"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    day_end = day_start + timedelta(days=1)
+    daily_count = await session.scalar(select(func.count(YouTubePublishTask.id)).where(
+        YouTubePublishTask.channel_id == channel_id,
+        YouTubePublishTask.updated_at >= day_start,
+        YouTubePublishTask.updated_at < day_end,
+        YouTubePublishTask.status.in_(["queued", "processing", "completed"]),
+    )) or 0
+    if daily_count >= 4:
+        raise HTTPException(409, "Syncral's four-post daily limit has been reached")
+
     publish_at = payload.get("publish_at")
     if publish_at:
         try:
@@ -180,6 +193,17 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
     )
     if task is None:
         return None
+    local_now = datetime.now(ZoneInfo("Africa/Lagos"))
+    day_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    day_end = day_start + timedelta(days=1)
+    active_today = await session.scalar(select(func.count(YouTubePublishTask.id)).where(
+        YouTubePublishTask.channel_id == task.channel_id,
+        YouTubePublishTask.updated_at >= day_start,
+        YouTubePublishTask.updated_at < day_end,
+        YouTubePublishTask.status.in_(["processing", "completed"]),
+    )) or 0
+    if active_today >= 4:
+        return None
     connection = await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id == task.channel_id))
     job = await session.get(VideoJob, task.job_id)
     if connection is None or job is None or not (job.result_json or {}).get("storage_key"):
@@ -222,6 +246,9 @@ async def complete_youtube_publish(task_id: UUID, payload: dict = Body(...), ses
     task.result_json = result
     task.failure_reason = None
     task.lease_expires_at = None
+    slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
+    if slot is not None:
+        slot.status = "published"
     job = await session.get(VideoJob, task.job_id)
     if job is not None:
         job.result_json = {**(job.result_json or {}), "youtube": {**result, "channel_id": task.channel_id, "uploaded_at": datetime.now(timezone.utc).isoformat()}}
@@ -241,5 +268,9 @@ async def fail_youtube_publish(task_id: UUID, payload: dict = Body(...), session
         task.worker_id = None
     else:
         task.status = "failed"
+    slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
+    if slot is not None:
+        slot.status = "retrying" if task.status == "queued" else "failed"
+        slot.reason = task.failure_reason
     await session.commit()
     return {"ok": True, "task_id": str(task.id), "status": task.status}
