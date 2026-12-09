@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, func
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
 from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
@@ -151,8 +151,6 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
     local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
     local_date=local_now.date().isoformat()
     slots=control.schedule_slots or []
-    day_start=local_now.replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
-    day_end=day_start+timedelta(days=1)
     queued=0; processed=[]
     for slot_time in slots:
         hour,minute=map(int,slot_time.split(":"))
