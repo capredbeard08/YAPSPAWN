@@ -66,16 +66,20 @@ async def expand_creator_pool():
 
 async def discovery_loop(stop):
     while not stop.is_set():
-        if settings.auto_discover and await _autonomy_is_active():
+        active=await _autonomy_is_active()
+        if settings.auto_discover and active:
             try: await expand_creator_pool()
             except Exception: pass
-        try: await asyncio.wait_for(stop.wait(),timeout=max(1800,settings.discovery_interval_seconds))
+        timeout=max(1800,settings.discovery_interval_seconds) if active else 30
+        try: await asyncio.wait_for(stop.wait(),timeout=timeout)
         except asyncio.TimeoutError: pass
 
 async def monitor_loop(stop):
     while not stop.is_set():
-        if settings.auto_monitor_rising and await _autonomy_is_active():
+        active=await _autonomy_is_active()
+        if settings.auto_monitor_rising and active:
             try: await import_rising_uploads()
             except Exception: pass
-        try: await asyncio.wait_for(stop.wait(),timeout=max(120,settings.rising_monitor_seconds))
+        timeout=max(120,settings.rising_monitor_seconds) if active else 30
+        try: await asyncio.wait_for(stop.wait(),timeout=timeout)
         except asyncio.TimeoutError: pass
