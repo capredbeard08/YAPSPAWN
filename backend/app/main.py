@@ -79,8 +79,8 @@ async def autonomy_status(session:AsyncSession=Depends(get_session)):
         control=SyncralControl(id="default")
         session.add(control); await session.commit(); await session.refresh(control)
     return {"activated":control.activated,"paused":control.paused,"active":control.activated and not control.paused,
-        "channel_id":control.channel_id,"timezone":control.timezone_name,"daily_limit":control.daily_limit,
-        "schedule_slots":control.schedule_slots or ["09:00","13:00","17:00","21:00"],
+        "channel_id":control.channel_id,"timezone":control.timezone_name,"daily_limit":len(control.schedule_slots or []),
+        "schedule_slots":control.schedule_slots or [],
         "activated_at":control.activated_at.isoformat() if control.activated_at else None,
         "requires_initial_authorisation":not control.activated}
 
@@ -96,12 +96,39 @@ async def activate_autonomy(payload:dict=Body(...),session:AsyncSession=Depends(
     if control is None:
         control=SyncralControl(id="default"); session.add(control)
     control.activated=True; control.paused=False; control.channel_id=channel_id
-    control.timezone_name="Africa/Lagos"; control.daily_limit=4
-    control.schedule_slots=["09:00","13:00","17:00","21:00"]
+    control.timezone_name="Africa/Lagos"; control.daily_limit=0
+    control.schedule_slots=[]
     control.activated_at=datetime.now(timezone.utc)
     await session.commit()
     return {"activated":True,"active":True,"channel_id":channel_id,"timezone":"Africa/Lagos",
-        "daily_limit":4,"schedule_slots":control.schedule_slots}
+        "daily_limit":0,"schedule_slots":control.schedule_slots}
+
+@api.post("/autonomy/schedule")
+async def update_autonomy_schedule(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
+    control=await session.get(SyncralControl,"default")
+    if control is None or not control.activated:
+        raise HTTPException(409,"Activate Syncral before configuring its publishing schedule")
+    raw=payload.get("schedule_slots",[])
+    if not isinstance(raw,list) or len(raw)>24:
+        raise HTTPException(400,"Provide up to 24 daily publishing times")
+    slots=[]
+    for value in raw:
+        if not isinstance(value,str) or len(value)!=5 or value[2]!=":":
+            raise HTTPException(400,"Times must use 24-hour HH:MM format")
+        try:
+            hour,minute=map(int,value.split(":"))
+        except ValueError:
+            raise HTTPException(400,"Times must use 24-hour HH:MM format")
+        if not (0<=hour<=23 and 0<=minute<=59):
+            raise HTTPException(400,"Publishing time is outside the valid daily range")
+        if value in slots:
+            raise HTTPException(400,"Each publishing time must be unique")
+        slots.append(value)
+    control.schedule_slots=sorted(slots)
+    control.daily_limit=len(slots)
+    await session.commit()
+    return {"schedule_slots":control.schedule_slots,"daily_limit":len(slots),"active":control.activated and not control.paused}
+
 
 @api.post("/autonomy/pause")
 async def pause_autonomy(payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
@@ -123,11 +150,11 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         return {"active":False,"queued":0,"reason":"youtube_connection_missing"}
     local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
     local_date=local_now.date().isoformat()
-    slots=control.schedule_slots or ["09:00","13:00","17:00","21:00"]
+    slots=control.schedule_slots or []
     day_start=local_now.replace(hour=0,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
     day_end=day_start+timedelta(days=1)
     queued=0; processed=[]
-    for slot_time in slots[:min(4,max(1,control.daily_limit or 4))]:
+    for slot_time in slots:
         hour,minute=map(int,slot_time.split(":"))
         due=local_now.replace(hour=hour,minute=minute,second=0,microsecond=0)
         if local_now < due:
@@ -144,14 +171,6 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         if local_now-due > timedelta(minutes=20):
             slot.reason="Publishing window was missed while the worker was offline"
             processed.append({"slot":slot_time,"status":"skipped","reason":"missed_window"})
-            continue
-        daily_count=await session.scalar(select(func.count(YouTubePublishTask.id)).where(
-            YouTubePublishTask.channel_id==control.channel_id,
-            YouTubePublishTask.updated_at>=day_start,YouTubePublishTask.updated_at<day_end,
-            YouTubePublishTask.status.in_(["queued","processing","completed"]))) or 0
-        if daily_count >= min(4,max(1,control.daily_limit or 4)):
-            slot.reason="Daily publishing limit has already been reached"
-            processed.append({"slot":slot_time,"status":"skipped","reason":"daily_limit"})
             continue
         candidates=list((await session.scalars(select(VideoJob).where(
             VideoJob.status==JobStatus.completed).order_by(VideoJob.created_at.desc()).limit(100))).all())
@@ -184,7 +203,7 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         SyncralPublishSlot.channel_id==control.channel_id,
         SyncralPublishSlot.local_date==local_date).order_by(SyncralPublishSlot.slot_time.asc()))).all())
     return {"active":True,"queued":queued,"date":local_date,"timezone":control.timezone_name,"slots":processed,
-        "daily_published_or_queued":len(recent_slots)}
+        "configured_times":len(slots),"daily_published_or_queued":len(recent_slots)}
 
 @api.get("/overview")
 async def overview(session:AsyncSession=Depends(get_session)):
