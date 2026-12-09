@@ -85,12 +85,14 @@ def _google_state_serializer():
 
 
 @app.get("/auth/google/start")
-async def google_signin_start():
+async def google_signin_start(code_challenge: str = ""):
     if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
             and settings.google_signin_redirect_uri and settings.syncral_owner_email
             and settings.youtube_oauth_state_secret):
         raise HTTPException(503, "Google sign-in configuration is incomplete")
-    state = _google_state_serializer().dumps({"purpose": "syncral-login"})
+    if len(code_challenge) != 43 or not all(ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in code_challenge):
+        raise HTTPException(400, "A valid PKCE challenge is required")
+    state = _google_state_serializer().dumps({"purpose": "syncral-login", "code_challenge": code_challenge})
     params = {
         "client_id": settings.youtube_oauth_client_id,
         "redirect_uri": settings.google_signin_redirect_uri,
@@ -153,9 +155,13 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
     # The app receives only a short-lived, single-use code in the deep link.
     # The actual bearer session is issued later over HTTPS POST.
     login_code = secrets.token_urlsafe(32)
+    code_challenge = state_claims.get("code_challenge")
+    if not isinstance(code_challenge, str) or len(code_challenge) != 43:
+        return RedirectResponse("syncral://auth?error=signin_state_invalid")
     session.add(GoogleLoginCode(
         code_hash=hashlib.sha256(login_code.encode()).hexdigest(),
         owner_email=email,
+        code_challenge=code_challenge,
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
     ))
     await session.commit()
@@ -165,14 +171,16 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
 @app.post("/auth/google/exchange")
 async def google_signin_exchange(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
     code = str(payload.get("code") or "").strip()
-    if not code or len(code) > 256:
-        raise HTTPException(400, "A valid sign-in code is required")
+    verifier = str(payload.get("code_verifier") or "").strip()
+    if not code or len(code) > 256 or not (43 <= len(verifier) <= 128):
+        raise HTTPException(400, "A valid sign-in code and PKCE verifier are required")
     code_hash = hashlib.sha256(code.encode()).hexdigest()
-    login_code = await session.get(GoogleLoginCode, code_hash)
+    login_code = await session.scalar(select(GoogleLoginCode).where(GoogleLoginCode.code_hash == code_hash).with_for_update())
     now = datetime.now(timezone.utc)
     if (login_code is None or login_code.consumed_at is not None
             or login_code.expires_at <= now
-            or login_code.owner_email.lower() != settings.syncral_owner_email.lower()):
+            or login_code.owner_email.lower() != settings.syncral_owner_email.lower()
+            or not secrets.compare_digest(login_code.code_challenge, __import__("base64").urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("="))):
         raise HTTPException(401, "Sign-in code is invalid or expired")
     login_code.consumed_at = now
     bearer = secrets.token_urlsafe(48)
