@@ -1,5 +1,5 @@
 from app.adapters.discovery import DISCOVERY_TERMS
-from app.main import app
+from app.main import app, normalize_schedule_slots
 from app.models import SyncralControl
 
 
@@ -28,3 +28,17 @@ def test_discovery_terms_cover_multiple_entertainment_categories():
     assert "music commentary creator" in terms
     assert "sports entertainment commentary" in terms
     assert "variety gaming streamer" in terms
+
+def test_schedule_accepts_user_defined_count_and_sorts_times():
+    assert normalize_schedule_slots(["21:15", "07:30", "12:00"]) == ["07:30", "12:00", "21:15"]
+    assert normalize_schedule_slots([]) == []
+
+
+def test_schedule_rejects_invalid_or_duplicate_times():
+    for values in (["25:00"], ["10:60"], ["09:00", "09:00"], ["9:00"]):
+        try:
+            normalize_schedule_slots(values)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected invalid schedule to fail: {values}")
