@@ -39,33 +39,29 @@ jobs:
           sed -i 's/android:label="syncral"/android:label="Syncral"/' /tmp/syncral-android/android/app/src/main/AndroidManifest.xml
           python - <<'PY'
           from pathlib import Path
+          import re
           import xml.etree.ElementTree as ET
           p = Path('/tmp/syncral-android/android/app/src/main/AndroidManifest.xml')
-          tree = ET.parse(p)
-          root = tree.getroot()
-          android = '{http://schemas.android.com/apk/res/android}'
-          activity = next(
-              (node for node in root.iter('activity')
-               if node.get(android + 'name', '').endswith('MainActivity')),
-              None,
-          )
-          if activity is None:
-              raise SystemExit('MainActivity not found in generated Android manifest')
-          has_syncral_link = any(
-              data.get(android + 'scheme') == 'syncral'
-              and data.get(android + 'host') == 'auth'
-              for intent in activity.findall('intent-filter')
-              for data in intent.findall('data')
-          )
-          if not has_syncral_link:
-              intent = ET.SubElement(activity, 'intent-filter')
-              ET.SubElement(intent, 'action', {android + 'name': 'android.intent.action.VIEW'})
-              ET.SubElement(intent, 'category', {android + 'name': 'android.intent.category.DEFAULT'})
-              ET.SubElement(intent, 'category', {android + 'name': 'android.intent.category.BROWSABLE'})
-              ET.SubElement(intent, 'data', {android + 'scheme': 'syncral', android + 'host': 'auth'})
-          ET.indent(tree, space='    ')
-          tree.write(p, encoding='utf-8', xml_declaration=True)
+          manifest = p.read_text()
+          pattern = re.compile(r'(<activity\\b(?=[^>]*android:name="[^"]*MainActivity")[^>]*>)(.*?)(</activity>)', re.S)
+          match = pattern.search(manifest)
+          if not match:
+              raise SystemExit('MainActivity element not found in generated Android manifest')
+          activity_body = match.group(2)
+          if 'android:scheme="syncral"' not in activity_body:
+              intent_filter = '''
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="syncral" android:host="auth" />
+                      </intent-filter>
+              '''
+              manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
+          p.write_text(manifest)
           ET.parse(p)
+          if 'android:name="flutterEmbedding" android:value="2"' not in manifest:
+              raise SystemExit('Generated manifest is missing Flutter embedding v2 metadata')
           PY
           cp mobile/app/pubspec.yaml /tmp/syncral-android/pubspec.yaml
           rm -rf /tmp/syncral-android/lib /tmp/syncral-android/test
