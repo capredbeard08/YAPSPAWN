@@ -43,6 +43,25 @@ def creator_out(c):
         "created_at":c.created_at.isoformat(),"score":creator_score({"metadata_json":c.metadata_json or {}}),
         "monitor_supported":(c.platform=="youtube" and c.platform_creator_id.startswith("UC")) or (c.platform=="twitch" and c.platform_creator_id.isdigit() and bool(settings.twitch_client_id and settings.twitch_client_secret))}
 
+def normalize_schedule_slots(raw):
+    if not isinstance(raw,list) or len(raw)>1440:
+        raise ValueError("Provide valid daily publishing times")
+    slots=[]
+    for value in raw:
+        if not isinstance(value,str) or len(value)!=5 or value[2]!=":":
+            raise ValueError("Times must use 24-hour HH:MM format")
+        try:
+            hour,minute=map(int,value.split(":"))
+        except ValueError:
+            raise ValueError("Times must use 24-hour HH:MM format")
+        if not (0<=hour<=23 and 0<=minute<=59):
+            raise ValueError("Publishing time is outside the valid daily range")
+        if value in slots:
+            raise ValueError("Each publishing time must be unique")
+        slots.append(value)
+    return sorted(slots)
+
+
 def job_out(j):
     return {"id":str(j.id),"creator_id":str(j.creator_id) if j.creator_id else None,
         "source_platform":j.source_platform,"source_url":j.source_url,"source_video_id":j.source_video_id,
@@ -108,23 +127,11 @@ async def update_autonomy_schedule(payload:dict=Body(...),session:AsyncSession=D
     control=await session.get(SyncralControl,"default")
     if control is None or not control.activated:
         raise HTTPException(409,"Activate Syncral before configuring its publishing schedule")
-    raw=payload.get("schedule_slots",[])
-    if not isinstance(raw,list) or len(raw)>24:
-        raise HTTPException(400,"Provide up to 24 daily publishing times")
-    slots=[]
-    for value in raw:
-        if not isinstance(value,str) or len(value)!=5 or value[2]!=":":
-            raise HTTPException(400,"Times must use 24-hour HH:MM format")
-        try:
-            hour,minute=map(int,value.split(":"))
-        except ValueError:
-            raise HTTPException(400,"Times must use 24-hour HH:MM format")
-        if not (0<=hour<=23 and 0<=minute<=59):
-            raise HTTPException(400,"Publishing time is outside the valid daily range")
-        if value in slots:
-            raise HTTPException(400,"Each publishing time must be unique")
-        slots.append(value)
-    control.schedule_slots=sorted(slots)
+    try:
+        slots=normalize_schedule_slots(payload.get("schedule_slots",[]))
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    control.schedule_slots=slots
     control.daily_limit=len(slots)
     await session.commit()
     return {"schedule_slots":control.schedule_slots,"daily_limit":len(slots),"active":control.activated and not control.paused}
@@ -151,6 +158,9 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
     local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
     local_date=local_now.date().isoformat()
     slots=control.schedule_slots or []
+    if slots == ["09:00","13:00","17:00","21:00"]:
+        slots=[]
+        control.schedule_slots=[]
     queued=0; processed=[]
     for slot_time in slots:
         hour,minute=map(int,slot_time.split(":"))
