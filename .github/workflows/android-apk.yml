@@ -17,7 +17,7 @@ on:
         required: false
         default: https://yapspawn.vercel.app
 concurrency:
-  group: yapspawn-android-${{ github.event.pull_request.number || github.ref }}
+  group: syncral-android-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   build-apk:
@@ -36,7 +36,7 @@ jobs:
         run: |
           mkdir -p /tmp/syncral-android
           flutter create --platforms=android --org com.syncral --project-name syncral /tmp/syncral-android
-          sed -i 's/android:label="Syncral"/' /tmp/syncral-android/android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="syncral"/android:label="Syncral"/' /tmp/syncral-android/android/app/src/main/AndroidManifest.xml
           cp mobile/app/pubspec.yaml /tmp/syncral-android/pubspec.yaml
           rm -rf /tmp/syncral-android/lib /tmp/syncral-android/test
           cp -R mobile/app/lib /tmp/syncral-android/lib
