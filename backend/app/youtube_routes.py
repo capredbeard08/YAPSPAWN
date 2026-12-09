@@ -1,6 +1,7 @@
 """First-party YouTube OAuth and durable publishing queue."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from uuid import UUID
 
@@ -184,9 +185,16 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
     if metadata.get("autonomous"):
         control = await session.get(SyncralControl, "default")
         slot_time = metadata.get("scheduled_slot")
-        if control is None or not control.activated or control.paused or slot_time not in (control.schedule_slots or []):
+        local_now = datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos")) if control else None
+        scheduled_date = metadata.get("scheduled_date")
+        missed = False
+        if local_now is not None and scheduled_date == local_now.date().isoformat() and slot_time:
+            hour, minute = map(int, slot_time.split(":"))
+            due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            missed = local_now - due > timedelta(minutes=20)
+        if control is None or not control.activated or control.paused or slot_time not in (control.schedule_slots or []) or scheduled_date != (local_now.date().isoformat() if local_now else None) or missed:
             task.status = "cancelled"
-            task.failure_reason = "Owner has paused Syncral or removed this publishing time"
+            task.failure_reason = "Owner paused Syncral, changed the schedule, or the publishing window expired"
             slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
             if slot is not None:
                 slot.status = "cancelled"
