@@ -6,7 +6,7 @@ import hashlib
 import secrets
 from zoneinfo import ZoneInfo
 from urllib.parse import urlparse, urlencode
-from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -186,7 +186,7 @@ async def google_signin_exchange(payload: dict = Body(...), session: AsyncSessio
 
 
 @api.post("/auth/logout")
-async def logout_owner_session(authorization: str | None = None, session: AsyncSession = Depends(get_session)):
+async def logout_owner_session(authorization: str | None = Header(default=None), session: AsyncSession = Depends(get_session)):
     if authorization and authorization.lower().startswith("bearer "):
         bearer = authorization[7:].strip()
         owner_session = await session.get(OwnerSession, hashlib.sha256(bearer.encode()).hexdigest())
