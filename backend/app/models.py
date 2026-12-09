@@ -89,8 +89,8 @@ class SyncralControl(Base):
     paused: Mapped[bool] = mapped_column(default=False)
     channel_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     timezone_name: Mapped[str] = mapped_column(String(80), default="Africa/Lagos")
-    daily_limit: Mapped[int] = mapped_column(default=4)
-    schedule_slots: Mapped[list] = mapped_column(JSON, default=lambda: ["09:00", "13:00", "17:00", "21:00"])
+    daily_limit: Mapped[int] = mapped_column(default=0)
+    schedule_slots: Mapped[list] = mapped_column(JSON, default=list)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
