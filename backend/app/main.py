@@ -133,6 +133,17 @@ async def update_autonomy_schedule(payload:dict=Body(...),session:AsyncSession=D
         raise HTTPException(400,str(exc))
     control.schedule_slots=slots
     control.daily_limit=len(slots)
+    pending=list((await session.scalars(select(SyncralPublishSlot).where(
+        SyncralPublishSlot.channel_id==control.channel_id,
+        SyncralPublishSlot.status.in_(["queued","retrying"])))).all())
+    for slot in pending:
+        if slot.slot_time not in slots and slot.publish_task_id:
+            task=await session.get(YouTubePublishTask,slot.publish_task_id)
+            if task is not None and task.status=="queued" and (task.metadata_json or {}).get("autonomous"):
+                task.status="cancelled"
+                task.failure_reason="Owner removed this publishing time from the schedule"
+                slot.status="cancelled"
+                slot.reason=task.failure_reason
     await session.commit()
     return {"schedule_slots":control.schedule_slots,"daily_limit":len(slots),"active":control.activated and not control.paused}
 
