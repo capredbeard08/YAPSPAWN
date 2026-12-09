@@ -8,8 +8,13 @@ from app.adapters.discovery import discover_many
 from app.adapters.twitch import list_twitch_videos
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Creator, VideoJob
+from app.models import Creator, VideoJob, SyncralControl
 ATOM="{http://www.w3.org/2005/Atom}"
+
+async def _autonomy_is_active():
+    async with SessionLocal() as session:
+        control=await session.get(SyncralControl,"default")
+        return bool(control and control.activated and not control.paused)
 
 async def import_rising_uploads():
     async with SessionLocal() as session:
@@ -61,7 +66,7 @@ async def expand_creator_pool():
 
 async def discovery_loop(stop):
     while not stop.is_set():
-        if settings.auto_discover:
+        if settings.auto_discover and await _autonomy_is_active():
             try: await expand_creator_pool()
             except Exception: pass
         try: await asyncio.wait_for(stop.wait(),timeout=max(1800,settings.discovery_interval_seconds))
@@ -69,7 +74,7 @@ async def discovery_loop(stop):
 
 async def monitor_loop(stop):
     while not stop.is_set():
-        if settings.auto_monitor_rising:
+        if settings.auto_monitor_rising and await _autonomy_is_active():
             try: await import_rising_uploads()
             except Exception: pass
         try: await asyncio.wait_for(stop.wait(),timeout=max(120,settings.rising_monitor_seconds))
