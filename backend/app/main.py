@@ -213,7 +213,7 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         tags=[str(x).lstrip("#")[:30] for x in (result.get("hashtags") or [])[:30]]
         task=YouTubePublishTask(job_id=selected.id,channel_id=control.channel_id,status="queued",
             metadata_json={"title":title,"description":description,"tags":tags,"privacy_status":"public",
-                "notify_subscribers":False,"autonomous":True,"scheduled_slot":slot_time,"timezone":control.timezone_name})
+                "notify_subscribers":False,"autonomous":True,"scheduled_slot":slot_time,"scheduled_date":local_date,"timezone":control.timezone_name})
         session.add(task); await session.flush()
         slot.status="queued"; slot.job_id=selected.id; slot.publish_task_id=task.id
         slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id)})
