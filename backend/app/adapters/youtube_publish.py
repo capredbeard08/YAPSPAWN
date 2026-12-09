@@ -13,7 +13,10 @@ from googleapiclient.http import MediaFileUpload
 
 from app.config import settings
 
-YOUTUBE_SCOPES = [\n    "https://www.googleapis.com/auth/youtube.upload",\n    "https://www.googleapis.com/auth/youtube.readonly",\n]
+YOUTUBE_SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+]
 
 
 class YouTubeConfigurationError(RuntimeError):
