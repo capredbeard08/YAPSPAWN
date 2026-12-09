@@ -113,6 +113,7 @@ class GoogleLoginCode(Base):
     __tablename__ = "google_login_codes"
     code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     owner_email: Mapped[str] = mapped_column(String(320))
+    code_challenge: Mapped[str] = mapped_column(String(128))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
