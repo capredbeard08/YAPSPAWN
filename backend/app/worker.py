@@ -26,7 +26,7 @@ from app.monitor import discovery_loop, monitor_loop
 from app.adapters.youtube_publish import decrypt_credentials, upload_video
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s")
-logger = logging.getLogger("yapspawn.worker")
+logger = logging.getLogger("syncral.worker")
 
 API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
@@ -281,7 +281,7 @@ async def run():
     ]
     try:
       async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40) as api:
-        last_presence_ping = 0.0
+        last_presence_ping = 0.0\n        last_autonomy_tick = 0.0
         while not STOP.is_set():
             if loop.time() - last_presence_ping >= 30:
                 last_presence_ping = loop.time()
