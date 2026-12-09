@@ -58,7 +58,7 @@ async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = 
             row.channel_title = identity["channel_title"]
             row.encrypted_credentials = encrypted
         await session.commit()
-        return {"connected": True, **identity, "message": "YouTube channel connected. Return to YAPSPAWN."}
+        return {"connected": True, **identity, "message": "YouTube channel connected. Return to Syncral."}
     except (BadSignature, SignatureExpired):
         raise HTTPException(400, "YouTube authorization state is invalid or expired")
     except YouTubeConfigurationError as exc:
@@ -119,7 +119,7 @@ async def publish_youtube(job_id: UUID, payload: dict = Body(...), session: Asyn
     if privacy not in {"private", "unlisted", "public"}:
         raise HTTPException(400, "privacy_status must be private, unlisted or public")
     metadata = {
-        "title": str(payload.get("title") or (job.result_json or {}).get("title") or "YAPSPAWN gaming clip")[:100],
+        "title": str(payload.get("title") or (job.result_json or {}).get("title") or "Syncral entertainment highlight")[:100],
         "description": str(payload.get("description") or (job.result_json or {}).get("caption") or "")[:5000],
         "tags": [str(tag)[:30] for tag in (payload.get("tags") or [])[:500]],
         "privacy_status": privacy,
