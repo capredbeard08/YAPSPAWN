@@ -6,7 +6,7 @@ on:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
   pull_request:
-    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
