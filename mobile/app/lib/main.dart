@@ -228,6 +228,7 @@ class _AppGateState extends State<AppGate> {
       }
     }
     await storage.delete(key: 'app_session');
+    try { await GoogleSignIn.instance.signOut(); } catch (_) {}
     if (!mounted) return;
     setState(() => token = null);
   }
