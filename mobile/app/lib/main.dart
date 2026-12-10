@@ -255,6 +255,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   bool busy = false;
   String? error;
+  Future<void>? _googleInitialization;
 
   Future<void> connect() async {
     setState(() {
@@ -278,7 +279,8 @@ class _LoginPageState extends State<LoginPage> {
       }
 
       final google = GoogleSignIn.instance;
-      await google.initialize(serverClientId: serverClientId);
+      _googleInitialization ??= google.initialize(serverClientId: serverClientId);
+      await _googleInitialization;
       final account = await google.authenticate();
       final idToken = account.authentication.idToken;
       if (idToken == null || idToken.isEmpty) {
