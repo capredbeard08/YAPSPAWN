@@ -986,7 +986,7 @@ class _CreatorSearchState extends State<CreatorSearch> {
             child: TextField(
               controller: controller,
               decoration: const InputDecoration(
-                hintText: 'Discover creators',
+                hintText: 'Search comedy, podcasts, sports, music…',
                 prefixIcon: Icon(Icons.search),
                 isDense: true,
               ),
