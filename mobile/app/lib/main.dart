@@ -1,12 +1,8 @@
-import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
-import 'package:app_links/app_links.dart';
-import 'package:crypto/crypto.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:google_sign_in/google_sign_in.dart';
 import 'clip_review.dart';
 import 'studio_pages.dart';
 
@@ -195,48 +191,10 @@ class AppGate extends StatefulWidget {
 class _AppGateState extends State<AppGate> {
   String? token;
   bool loading = true;
-  final AppLinks _appLinks = AppLinks();
-  StreamSubscription<Uri>? _linkSubscription;
-
   @override
   void initState() {
     super.initState();
-    _initialize();
-  }
-
-  Future<void> _initialize() async {
-    await _load();
-    if (!mounted) return;
-    _linkSubscription = _appLinks.uriLinkStream.listen(_handleAuthLink);
-    final initialLink = await _appLinks.getInitialLink();
-    if (initialLink != null) _handleAuthLink(initialLink);
-  }
-
-  Future<void> _handleAuthLink(Uri link) async {
-    if (link.scheme != 'syncral' || link.host != 'auth') return;
-    final code = link.queryParameters['code'];
-    if (code == null || code.isEmpty) return;
-    try {
-      final verifier = await storage.read(key: 'pkce_verifier');
-      if (verifier == null || verifier.isEmpty) throw Exception('Sign-in attempt expired. Please try again.');
-      final response = await http.post(
-        Uri.parse('$apiBase/auth/google/exchange'),
-        headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
-        body: jsonEncode({'code': code, 'code_verifier': verifier}),
-      );
-      final data = jsonDecode(response.body);
-      if (response.statusCode < 200 || response.statusCode >= 300 ||
-          data is! Map || data['access_token'] is! String) {
-        throw Exception(data is Map ? (data['detail'] ?? 'Google sign-in could not be completed.') : 'Google sign-in could not be completed.');
-      }
-      await storage.delete(key: 'pkce_verifier');
-      await _connected(data['access_token'] as String);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    }
+    _load();
   }
 
   Future<void> _load() async {
@@ -309,16 +267,52 @@ class _LoginPageState extends State<LoginPage> {
       error = null;
     });
     try {
-      final random = Random.secure();
-      final verifierBytes = List<int>.generate(32, (_) => random.nextInt(256));
-      final verifier = base64UrlEncode(verifierBytes).replaceAll('=', '');
-      final challenge = base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
-      await storage.write(key: 'pkce_verifier', value: verifier);
-      final uri = Uri.parse('$apiBase/auth/google/start').replace(queryParameters: {'code_challenge': challenge});
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!opened) throw Exception('Could not open Google sign-in.');
+      // The web OAuth client ID is public configuration. Fetch it at runtime
+      // so no client identifier or secret is baked into the APK.
+      final configResponse = await http.get(
+        Uri.parse('$apiBase/auth/google/config'),
+        headers: const {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 20));
+      if (configResponse.statusCode != 200) {
+        throw Exception('Syncral could not reach its sign-in service. Please try again.');
+      }
+      final config = jsonDecode(configResponse.body);
+      final serverClientId = config is Map ? config['server_client_id'] : null;
+      if (serverClientId is! String || !serverClientId.endsWith('.apps.googleusercontent.com')) {
+        throw Exception('Google sign-in is not configured on the server.');
+      }
+
+      final google = GoogleSignIn.instance;
+      await google.initialize(serverClientId: serverClientId);
+      final account = await google.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw Exception('Google did not return a verified identity token. Please try again.');
+      }
+
+      final response = await http.post(
+        Uri.parse('$apiBase/auth/google/native-exchange'),
+        headers: const {'Accept': 'application/json', 'Content-Type': 'application/json'},
+        body: jsonEncode({'id_token': idToken}),
+      ).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300 ||
+          data is! Map || data['access_token'] is! String) {
+        throw Exception(data is Map
+            ? (data['detail'] ?? 'Google sign-in could not be completed.')
+            : 'Google sign-in could not be completed.');
+      }
+      widget.onConnected(data['access_token'] as String);
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        if (mounted) setState(() => error = 'Sign-in was cancelled.');
+      } else {
+        if (mounted) setState(() => error = e.description ?? 'Google sign-in could not be completed.');
+      }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) {
+        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
