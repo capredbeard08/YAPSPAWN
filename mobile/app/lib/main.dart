@@ -304,10 +304,11 @@ class _LoginPageState extends State<LoginPage> {
       }
       widget.onConnected(data['access_token'] as String);
     } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        if (mounted) setState(() => error = 'Sign-in was cancelled.');
-      } else {
-        if (mounted) setState(() => error = e.description ?? 'Google sign-in could not be completed.');
+      if (mounted) {
+        final cancelled = e.code == GoogleSignInExceptionCode.canceled;
+        setState(() => error = cancelled
+            ? 'Sign-in was cancelled.'
+            : 'Google sign-in could not be completed (' + e.code.name + ').');
       }
     } catch (e) {
       if (mounted) {
