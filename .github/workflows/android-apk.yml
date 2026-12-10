@@ -6,7 +6,7 @@ on:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
   pull_request:
-    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
@@ -101,6 +101,17 @@ jobs:
             exit 1
           fi
           flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
+      - name: Report Android OAuth registration details
+        working-directory: /tmp/syncral-android
+        run: |
+          PACKAGE_NAME=$(grep -E 'applicationId' android/app/build.gradle* | head -1 | sed -E 's/.*applicationId[ =]+"([^"]+)".*/\\1/')
+          echo "Android package: ${PACKAGE_NAME:-com.syncral.syncral}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            SHA1=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | awk -F': ' '/SHA1:/{print $2; exit}')
+            echo "Android signing SHA-1: ${SHA1:-not found}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Android signing SHA-1: debug keystore not found" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
