@@ -1,5 +1,4 @@
 import hashlib
-import secrets
 from datetime import datetime, timezone
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,7 +8,6 @@ from app.models import OwnerSession
 
 
 async def require_app_token(
-    x_app_token: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),
 ):
@@ -30,11 +28,7 @@ async def require_app_token(
         ):
             raise HTTPException(401, "Your session has expired. Sign in again.")
         return
-    # Retain legacy token support during migration; new APKs never use it.
-    if not settings.app_token:
-        raise HTTPException(503, "Google sign-in is not configured")
-    if not x_app_token or not secrets.compare_digest(x_app_token, settings.app_token):
-        raise HTTPException(401, "Invalid app token")
+    raise HTTPException(401, "Sign in with your authorised Google account.")
 
 
 async def require_worker_token(x_worker_token: str | None = Header(default=None)):
