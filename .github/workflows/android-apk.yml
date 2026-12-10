@@ -59,6 +59,13 @@ jobs:
               manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
           p.write_text(manifest)
           root = ET.parse(p).getroot()
+          android_permission = '{http://schemas.android.com/apk/res/android}name'
+          if not any(node.tag == 'uses-permission' and node.get(android_permission) == 'android.permission.INTERNET' for node in root):
+              permission = ET.Element('uses-permission')
+              permission.set(android_permission, 'android.permission.INTERNET')
+              root.insert(0, permission)
+              ET.indent(root, space='    ')
+              ET.ElementTree(root).write(p, encoding='utf-8', xml_declaration=True)
           android = '{http://schemas.android.com/apk/res/android}'
           embedding = [node for node in root.iter('meta-data')
                        if node.get(android + 'name') == 'flutterEmbedding'
@@ -87,7 +94,7 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://syncral.invalid' }}
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || 'https://syncral.invalid' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -z "$API_BASE_URL" ]; then
             echo "Set api_base_url to the public test backend URL before building a test APK."
