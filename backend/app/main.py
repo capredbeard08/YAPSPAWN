@@ -85,6 +85,52 @@ def _google_state_serializer():
     return URLSafeTimedSerializer(secret, salt="syncral-google-oauth-state")
 
 
+
+@app.get("/auth/google/config")
+async def google_signin_config():
+    # OAuth client IDs are public identifiers, not credentials. The mobile
+    # client needs the web client ID as its serverClientId for ID-token aud.
+    if not settings.youtube_oauth_client_id or not settings.syncral_owner_email:
+        raise HTTPException(503, "Google sign-in is not configured")
+    return {"server_client_id": settings.youtube_oauth_client_id}
+
+
+@app.post("/auth/google/native-exchange")
+async def google_native_signin_exchange(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    id_token = str(payload.get("id_token") or "").strip()
+    if not id_token or len(id_token) > 8192:
+        raise HTTPException(400, "A valid Google identity token is required")
+    if not (settings.youtube_oauth_client_id and settings.syncral_owner_email):
+        raise HTTPException(503, "Google sign-in is not configured")
+
+    # Google validates the token signature and expiry at tokeninfo. We still
+    # enforce our own audience, issuer, verified-email and owner allow-list.
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"id_token": id_token},
+        )
+    if response.status_code != 200:
+        raise HTTPException(401, "Google identity token is invalid or expired")
+    identity = response.json()
+    email = str(identity.get("email") or "").lower()
+    if (email != settings.syncral_owner_email.lower()
+            or identity.get("email_verified") not in (True, "true")
+            or identity.get("aud") != settings.youtube_oauth_client_id
+            or identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com")):
+        raise HTTPException(403, "This Google account is not authorised for this Syncral workspace")
+
+    now = datetime.now(timezone.utc)
+    bearer = secrets.token_urlsafe(48)
+    session.add(OwnerSession(
+        token_hash=hashlib.sha256(bearer.encode()).hexdigest(),
+        owner_email=email,
+        expires_at=now + timedelta(days=30),
+    ))
+    await session.commit()
+    return {"access_token": bearer, "token_type": "Bearer", "expires_in": 2592000}
+
+
 @app.get("/auth/google/start")
 async def google_signin_start(code_challenge: str = "", client: str = "mobile"):
     if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
