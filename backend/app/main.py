@@ -91,8 +91,7 @@ def _google_state_serializer():
 
 @app.get("/auth/google/config")
 async def google_signin_config():
-    # OAuth client IDs are public identifiers, not credentials. The mobile
-    # client needs the web client ID as its serverClientId for ID-token aud.
+    # Public OAuth client ID required by the native Google Credential Manager flow.
     if not settings.youtube_oauth_client_id or not settings.syncral_owner_email:
         raise HTTPException(503, "Google sign-in is not configured")
     return {"server_client_id": settings.youtube_oauth_client_id}
@@ -106,8 +105,6 @@ async def google_native_signin_exchange(payload: dict = Body(...), session: Asyn
     if not (settings.youtube_oauth_client_id and settings.syncral_owner_email):
         raise HTTPException(503, "Google sign-in is not configured")
 
-    # Google validates the token signature and expiry at tokeninfo. We still
-    # enforce our own audience, issuer, verified-email and owner allow-list.
     # Verify signature, issuer, expiry and audience with Google's official
     # auth library before trusting any identity claims.
     try:
