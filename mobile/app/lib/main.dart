@@ -633,81 +633,170 @@ class _DashboardState extends State<Dashboard> {
       );
 
   Widget overviewPage() => ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
         children: [
           Row(
             children: [
               const Expanded(
-                child: Text('Your studio',
-                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Your studio', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900)),
+                    SizedBox(height: 4),
+                    Text('Your channels. Your timing. Your call.',
+                        style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
+                  ],
+                ),
               ),
-              IconButton(onPressed: refresh, icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: refresh, icon: const Icon(Icons.refresh_rounded)),
             ],
           ),
           if (error != null) _errorCard(error!),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF292B33)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 42, height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFB8FF00).withOpacity(.12),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.cloud_done_rounded, color: Color(0xFFB8FF00)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('WORKSPACE STATUS',
+                        style: TextStyle(fontSize: 9, letterSpacing: 1.2, color: Color(0xFF9A9DA8), fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text(workerStatus['online'] == true ? 'Cloud worker online' : 'Cloud worker not detected',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    Text('${workerStatus['count'] ?? 0} worker instance(s) · Remote processing',
+                        style: const TextStyle(color: Color(0xFF9A9DA8), fontSize: 11)),
+                  ]),
+                ),
+                Icon(Icons.circle, size: 9,
+                    color: workerStatus['online'] == true ? const Color(0xFFB8FF00) : const Color(0xFFFF765E)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           GridView.count(
             crossAxisCount: 2,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 1.65,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.72,
             children: [
-              stat('Creators', '${overview['creators'] ?? '—'}', Icons.people_alt_outlined),
-              stat('Monitoring', '${overview['monitored_creators'] ?? '—'}', Icons.radar),
-              stat('Queued', '${overview['queued'] ?? '—'}', Icons.queue),
-              stat('Processing', '${overview['processing'] ?? '—'}', Icons.autorenew),
-              stat('Completed', '${overview['completed'] ?? '—'}', Icons.check_circle_outline),
-              stat('Failed', '${overview['failed'] ?? '—'}', Icons.error_outline),
+              stat('Creators tracked', '${overview['creators'] ?? '—'}', Icons.groups_rounded),
+              stat('Monitoring', '${overview['monitored_creators'] ?? '—'}', Icons.radar_rounded),
+              stat('Queued clips', '${overview['queued'] ?? '—'}', Icons.queue_rounded),
+              stat('Processing', '${overview['processing'] ?? '—'}', Icons.autorenew_rounded),
+              stat('Completed', '${overview['completed'] ?? '—'}', Icons.check_circle_outline_rounded),
+              stat('Failed', '${overview['failed'] ?? '—'}', Icons.error_outline_rounded),
             ],
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: Icon(
-                workerStatus['online'] == true ? Icons.cloud_done : Icons.cloud_off,
-                color: workerStatus['online'] == true ? violet : Colors.black45,
-              ),
-              title: Text(workerStatus['online'] == true ? 'Cloud worker online' : 'Cloud worker not detected'),
-              subtitle: Text('${workerStatus['count'] ?? 0} worker instance(s) · Processing happens remotely'),
-            ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              const Expanded(child: Text('Discover beyond gaming',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900))),
+              TextButton(onPressed: () => setState(() => tab = 2),
+                  child: const Text('All creators')),
+            ],
           ),
+          const Text('Search YouTube creators across the categories you actually watch.',
+              style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
           const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Cloud service readiness',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  const SizedBox(height: 12),
-                  for (final entry in capabilities.entries)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Row(
-                        children: [
-                          Icon(entry.value == true ? Icons.check_circle : Icons.circle_outlined,
-                              size: 17, color: entry.value == true ? violet : Colors.black38),
-                          const SizedBox(width: 9),
-                          Expanded(child: Text(entry.key.replaceAll('_', ' '))),
-                          Text(entry.value == true ? 'Configured' : 'Unavailable',
-                              style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                        ],
-                      ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final category in const [
+                'Comedy', 'Podcasts', 'Reactions', 'Lifestyle',
+                'Sports', 'Music', 'Interviews', 'Gaming',
+                'Food', 'Pop culture', 'News & commentary', 'Education',
+              ])
+                ActionChip(
+                  label: Text(category),
+                  backgroundColor: const Color(0xFF17191F),
+                  side: const BorderSide(color: Color(0xFF292B33)),
+                  labelStyle: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                  onPressed: () => searchCreators('$category creators'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF292B33)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Quick clip', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                const Text('Drop a video link into your processing queue.',
+                    style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: showQueueDialog,
+                    icon: const Icon(Icons.add_link_rounded),
+                    label: const Text('Queue a video'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFB8FF00),
+                      foregroundColor: const Color(0xFF08090B),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Configuration indicators are not live provider tests. Video processing runs on the cloud worker.',
-                    style: TextStyle(fontSize: 11, color: Colors.black54),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: showQueueDialog,
-            icon: const Icon(Icons.add_link),
-            label: const Text('Queue a video'),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF292B33)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Service readiness', style: TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 10),
+                for (final entry in capabilities.entries)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(children: [
+                      Icon(entry.value == true ? Icons.check_circle : Icons.radio_button_unchecked,
+                          size: 15, color: entry.value == true ? const Color(0xFFB8FF00) : const Color(0xFF777B86)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(entry.key.replaceAll('_', ' '),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFFCFD1D7)))),
+                      Text(entry.value == true ? 'Ready' : 'Not configured',
+                          style: const TextStyle(fontSize: 10, color: Color(0xFF9A9DA8))),
+                    ]),
+                  ),
+                const SizedBox(height: 5),
+                const Text('Configuration indicators are not live provider tests.',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF777B86))),
+              ],
+            ),
           ),
         ],
       );
