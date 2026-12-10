@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -12,6 +13,8 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 import httpx
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import id_token as google_id_token
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
@@ -102,19 +105,20 @@ async def google_native_signin_exchange(payload: dict = Body(...), session: Asyn
     if not (settings.youtube_oauth_client_id and settings.syncral_owner_email):
         raise HTTPException(503, "Google sign-in is not configured")
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.get(
-            "https://oauth2.googleapis.com/tokeninfo",
-            params={"id_token": id_token},
+    # Verify signature, issuer, expiry and audience with Google's official
+    # auth library before trusting any identity claims.
+    try:
+        identity = await asyncio.to_thread(
+            google_id_token.verify_oauth2_token,
+            id_token,
+            GoogleAuthRequest(),
+            settings.youtube_oauth_client_id,
         )
-    if response.status_code != 200:
+    except Exception:
         raise HTTPException(401, "Google identity token is invalid or expired")
-    identity = response.json()
     email = str(identity.get("email") or "").lower()
     if (email != settings.syncral_owner_email.lower()
-            or identity.get("email_verified") not in (True, "true")
-            or identity.get("aud") != settings.youtube_oauth_client_id
-            or identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com")):
+            or identity.get("email_verified") not in (True, "true")):
         raise HTTPException(403, "This Google account is not authorised for this Syncral workspace")
 
     now = datetime.now(timezone.utc)
