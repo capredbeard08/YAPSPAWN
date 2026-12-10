@@ -1,22 +1,39 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
 class Settings(BaseSettings):
     app_name: str = "YAPSPAWN"
     database_url: str = "postgresql+asyncpg://yapspawn:yapspawn@localhost:5432/yapspawn"
     app_token: str = ""
     worker_token: str = ""
-    peakcut_base_url: str = ""
-    peakcut_cookie: str = ""
     youtube_api_key: str = ""
+    twitch_client_id: str = ""
+    twitch_client_secret: str = ""
     ai_base_url: str = ""
     ai_api_key: str = ""
     ai_model: str = ""
+    media_storage_dir: str = "/data/media"
+    ytdlp_executable: str = "yt-dlp"
+    youtube_cookies: str = ""
+    youtube_cookies_b64: str = ""
+    acquisition_timeout_seconds: int = 1800
+    postiz_base_url: str = "https://api.postiz.com/public/v1"
+    postiz_api_key: str = ""
     job_lease_seconds: int = 1200
     worker_poll_seconds: int = 5
-    peakcut_poll_seconds: int = 5
-    peakcut_job_timeout_seconds: int = 21600
-    auto_monitor_rising: bool = False
+    auto_monitor_rising: bool = True
     rising_monitor_seconds: int = 900
     auto_discover: bool = True
     discovery_interval_seconds: int = 43200
+    aws_endpoint_url_s3: str = ""
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_region: str = "us-east-2"
+    aws_s3_bucket: str = "yapspawn-media"
+    transcription_base_url: str = ""
+    transcription_api_key: str = ""
+    transcription_model: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
 settings = Settings()

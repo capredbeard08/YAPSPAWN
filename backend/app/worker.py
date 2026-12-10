@@ -1,44 +1,273 @@
-import asyncio, os, socket, uuid, httpx
+"""Remote yt-dlp + FFmpeg worker for Vercel Daemons or Docker Compose.
+
+All video work runs remotely. Vercel's local filesystem is temporary, so
+completed previews are uploaded to the configured S3-compatible object store.
+"""
+import asyncio
+import logging
+import os
+import signal
+import shutil
+import socket
+import uuid
+from pathlib import Path
+
+import boto3
+import httpx
+from botocore.config import Config
 from app.config import settings
-from app.adapters.peakcut import PeakCutClient
-API_URL=os.getenv("YAPSPAWN_API_URL","http://api:8000").rstrip("/")
-WORKER_ID=os.getenv("WORKER_ID",socket.gethostname()+"-"+uuid.uuid4().hex[:8])
-async def process_job(api,peakcut,job):
-    creator=job.get("creator")
-    pc_creator_id=None
-    if creator and creator.get("channels"):
-        response=await api.post("/v1/creators/"+creator["id"]+"/follow?record=true")
-        response.raise_for_status()
-        pc_creator_id=(response.json().get("peakcut") or {}).get("creator",{}).get("id")
-    pc_job=await peakcut.create_video_job(job["source_url"],pc_creator_id,(job.get("metadata_json") or {}).get("options") or {})
-    pc_job_id=str(pc_job.get("id") or "")
-    if not pc_job_id: raise RuntimeError("PeakCut did not return a job ID")
-    deadline=asyncio.get_running_loop().time()+settings.peakcut_job_timeout_seconds
-    while asyncio.get_running_loop().time()<deadline:
-        await api.post("/v1/worker/"+job["id"]+"/heartbeat",headers={"X-Worker-Token":settings.worker_token},json={"worker_id":WORKER_ID})
-        current=await peakcut.get_job(pc_job_id)
-        state=str(current.get("status") or "").lower()
-        if state in {"done","completed","complete"}:
-            await api.post("/v1/worker/"+job["id"]+"/complete",headers={"X-Worker-Token":settings.worker_token},json={"worker_id":WORKER_ID,"result":{"peakcut_job_id":pc_job_id,"peakcut":current}})
-            return
-        if state in {"error","failed","cancelled"}: raise RuntimeError(str(current.get("error") or current.get("stage") or "PeakCut job failed")[:1000])
-        await asyncio.sleep(settings.peakcut_poll_seconds)
-    raise TimeoutError("PeakCut job exceeded configured timeout")
-async def run():
-    headers={"X-App-Token":settings.app_token,"X-Worker-Token":settings.worker_token}
-    async with httpx.AsyncClient(base_url=API_URL,headers=headers,timeout=30) as api:
-        while True:
+from app.adapters.acquisition import YtDlpAdapter
+from app.adapters.clipping import ActivityClipAnalyzer
+from app.intelligence import package_clip, rank_clip_candidates
+from app.adapters.transcription import transcribe_candidate_result
+from app.captions import write_srt
+from app.monitor import discovery_loop, monitor_loop
+
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("yapspawn.worker")
+
+API_URL = os.getenv("YAPSPAWN_API_URL", "").rstrip("/")
+WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
+HEARTBEAT_INTERVAL = 30
+STOP = asyncio.Event()
+
+
+def upload_to_storage(path: Path, key: str) -> str:
+    required = {
+        "AWS_ENDPOINT_URL_S3": settings.aws_endpoint_url_s3,
+        "AWS_ACCESS_KEY_ID": settings.aws_access_key_id,
+        "AWS_SECRET_ACCESS_KEY": settings.aws_secret_access_key,
+        "AWS_S3_BUCKET": settings.aws_s3_bucket,
+    }
+    missing = [name for name, value in required.items() if not value]
+    if missing:
+        raise RuntimeError("S3-compatible storage is not configured; missing: " + ", ".join(missing))
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=settings.aws_endpoint_url_s3,
+        aws_access_key_id=settings.aws_access_key_id,
+        aws_secret_access_key=settings.aws_secret_access_key,
+        region_name=settings.aws_region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+    )
+    client.upload_file(
+        str(path),
+        settings.aws_s3_bucket,
+        key,
+        ExtraArgs={"ContentType": "video/mp4"},
+    )
+    # Private-bucket preview URL for the pilot. Refreshing previews after expiry
+    # will be handled by a signed-URL endpoint in the next storage iteration.
+    return client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": settings.aws_s3_bucket, "Key": key},
+        ExpiresIn=604800,
+    )
+
+
+async def maintain_lease(api, job_id):
+    """Keep the API lease alive while yt-dlp or FFmpeg is doing long work."""
+    while True:
+        await asyncio.sleep(HEARTBEAT_INTERVAL)
+        try:
+            response = await api.post(
+                f"/v1/worker/{job_id}/heartbeat",
+                json={"worker_id": WORKER_ID},
+            )
+            response.raise_for_status()
+            presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
+            presence.raise_for_status()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Lease heartbeat failed for job %s (%s)", job_id, type(exc).__name__)
+
+
+async def process_job(api, job):
+    job_id = job["id"]
+    lease_task = asyncio.create_task(maintain_lease(api, job_id))
+    adapter = None
+    work_dir = Path("/tmp/yapspawn-media") / job_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        adapter = YtDlpAdapter(
+            work_dir,
+            settings.ytdlp_executable,
+            settings.acquisition_timeout_seconds,
+            youtube_cookies=settings.youtube_cookies,
+            youtube_cookies_b64=settings.youtube_cookies_b64,
+        )
+        meta = await adapter.inspect(job["source_url"])
+        downloaded = await adapter.download(job["source_url"], job_id)
+        source = Path(downloaded["path"])
+        output = work_dir / "yapspawn-clip.mp4"
+        candidates = await ActivityClipAnalyzer().analyze(source, float(meta.get("duration") or 0))
+        if not candidates:
+            raise RuntimeError("No usable clip candidates were found")
+        transcripts = []
+        transcript_segments = []
+        for candidate in candidates:
             try:
-                if not settings.peakcut_base_url:
-                    await asyncio.sleep(30)
-                    continue
-                peakcut=PeakCutClient()
-                response=await api.post("/v1/worker/claim",json={"worker_id":WORKER_ID})
-                response.raise_for_status()
-                job=response.json()
-                if not job: await asyncio.sleep(settings.worker_poll_seconds); continue
-                try: await process_job(api,peakcut,job)
+                transcript_result = await transcribe_candidate_result(
+                    source, candidate.start_seconds, candidate.end_seconds-candidate.start_seconds
+                )
+                transcripts.append(transcript_result["text"])
+                transcript_segments.append(transcript_result["segments"])
+            except Exception:
+                transcripts.append("")
+                transcript_segments.append([])
+        semantic_choice = await rank_clip_candidates(candidates, transcripts, game=str(meta.get("title") or ""))
+        selected_index = semantic_choice["index"] if semantic_choice else max(range(len(candidates)), key=lambda i:candidates[i].score)
+        selected = candidates[selected_index]
+        selected_transcript = transcripts[selected_index]
+        selected_segments = transcript_segments[selected_index]
+        clip_start = max(0.0, selected.start_seconds)
+        clip_length = max(1.0, selected.end_seconds - selected.start_seconds)
+        caption_file = work_dir / "captions.srt"
+        caption_count = write_srt(selected_segments, caption_file, clip_length) if selected_segments else 0
+        final_video_chain = "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
+        if caption_count:
+            # Burn clip-relative transcript timing into the final vertical output.
+            final_video_chain += f",subtitles=filename='{caption_file}':force_style='FontName=Arial,FontSize=18,Outline=2,Shadow=1,Alignment=2,MarginV=120'"
+        vertical_filter = (
+            "[0:v]split=2[bg][fg];"
+            "[bg]scale=720:1280:force_original_aspect_ratio=increase,"
+            "crop=720:1280,boxblur=20:10[bg];"
+            "[fg]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
+            + final_video_chain + "[v]"
+        )
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-ss", str(clip_start), "-i", str(source), "-t", str(clip_length),
+            "-filter_complex", vertical_filter, "-map", "[v]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=900)
+        if proc.returncode or not output.exists() or output.stat().st_size == 0:
+            raise RuntimeError("FFmpeg render failed: " + stderr.decode("utf-8", "replace")[-1000:])
+
+        packaging = await package_clip(selected_transcript, game=str(meta.get("title") or ""), context=str(meta.get("title") or ""))
+        object_key = f"clips/{job_id}/yapspawn-clip.mp4"
+        output_url = await asyncio.to_thread(upload_to_storage, output, object_key)
+        response = await api.post(
+            f"/v1/worker/{job_id}/complete",
+            json={
+                "worker_id": WORKER_ID,
+                "result": {
+                    "source": meta,
+                    "bytes": output.stat().st_size,
+                    "pipeline": "yt-dlp+ffmpeg+neon-object-storage",
+                    "selection": "transcript-aware AI ranking" if semantic_choice else "audio-energy+scene-change activity heuristic; requires human review",
+                    "selection_reason": semantic_choice["reason"] if semantic_choice else selected.reason,
+                    "transcript": selected_transcript,
+                    "transcript_segments": selected_segments,
+                    "captions_burned_in": bool(caption_count),
+                    "caption_count": caption_count,
+                    "candidate_count": len(candidates),
+                    "selected_candidate": {"start_seconds": clip_start, "end_seconds": selected.end_seconds, "score": selected.score, "reason": selected.reason},
+                    "hook": packaging["hook"],
+                    "caption": packaging["caption"],
+                    "hashtags": packaging["hashtags"],
+                    "storage_key": object_key,
+                    "storage_url_expires_in_seconds": 604800,
+                },
+                "output_url": output_url,
+            },
+        )
+        response.raise_for_status()
+    finally:
+        close_adapter = getattr(adapter, "close", None)
+        if close_adapter is not None:
+            close_adapter()
+        lease_task.cancel()
+        try:
+            await lease_task
+        except asyncio.CancelledError:
+            pass
+        # Source and rendered media have been uploaded; do not let long-lived
+        # workers accumulate private video files on their local disk.
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+async def run():
+    if not API_URL:
+        raise RuntimeError("YAPSPAWN_API_URL must be configured for the remote worker")
+    if not settings.app_token or not settings.worker_token:
+        raise RuntimeError("APP_TOKEN and WORKER_TOKEN must be configured for the remote worker")
+
+    headers = {"X-App-Token": settings.app_token, "X-Worker-Token": settings.worker_token}
+    from urllib.parse import urlparse
+    logger.info("Starting worker id=%s api_host=%s poll_seconds=%s", WORKER_ID, urlparse(API_URL).hostname, settings.worker_poll_seconds)
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, STOP.set)
+        except NotImplementedError:
+            pass
+
+    scheduled_tasks = [
+        asyncio.create_task(monitor_loop(STOP), name="creator-monitor"),
+        asyncio.create_task(discovery_loop(STOP), name="creator-discovery"),
+    ]
+    try:
+      async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40) as api:
+        last_presence_ping = 0.0
+        while not STOP.is_set():
+            if loop.time() - last_presence_ping >= 30:
+                last_presence_ping = loop.time()
+                try:
+                    presence = await api.post("/v1/worker/ping", json={"worker_id": WORKER_ID})
+                    presence.raise_for_status()
+                    logger.info("Worker heartbeat registered")
                 except Exception as exc:
-                    await api.post("/v1/worker/"+job["id"]+"/fail",headers={"X-Worker-Token":settings.worker_token},json={"worker_id":WORKER_ID,"reason":(type(exc).__name__+": "+str(exc))[:1000]})
-            except Exception: await asyncio.sleep(max(5,settings.worker_poll_seconds))
-if __name__=="__main__": asyncio.run(run())
+                    logger.warning("Worker presence ping failed (%s)", type(exc).__name__)
+            try:
+                response = await api.post("/v1/worker/claim", json={"worker_id": WORKER_ID})
+                response.raise_for_status()
+                job = response.json()
+                if not job:
+                    try:
+                        await asyncio.wait_for(STOP.wait(), timeout=settings.worker_poll_seconds)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
+                logger.info("Claimed video job %s", job.get("id"))
+                try:
+                    await process_job(api, job)
+                    logger.info("Completed video job %s", job.get("id"))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.exception("Video job %s failed (%s)", job.get("id"), type(exc).__name__)
+                    try:
+                        failed = await api.post(
+                            f"/v1/worker/{job['id']}/fail",
+                            json={
+                                "worker_id": WORKER_ID,
+                                "reason": (type(exc).__name__ + ": " + str(exc))[:1200],
+                            },
+                        )
+                        failed.raise_for_status()
+                    except Exception as fail_exc:
+                        # If stopping or API is unavailable, lease expiry permits retry.
+                        logger.error("Could not report failure for job %s (%s)", job.get("id"), type(fail_exc).__name__)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Worker queue poll failed (%s)", type(exc).__name__)
+                try:
+                    await asyncio.wait_for(
+                        STOP.wait(), timeout=max(5, settings.worker_poll_seconds)
+                    )
+                except asyncio.TimeoutError:
+                    pass
+    finally:
+        for task in scheduled_tasks:
+            task.cancel()
+        await asyncio.gather(*scheduled_tasks, return_exceptions=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

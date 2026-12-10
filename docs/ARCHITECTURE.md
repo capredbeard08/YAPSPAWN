@@ -1,20 +1,28 @@
 # YAPSPAWN Architecture
 
-- Android-installable PWA: creator search, queue monitoring, review and control.
-- FastAPI control plane: authenticated API and durable state.
-- PostgreSQL: creators, jobs, worker leases and results.
-- PeakCut: discovery, live creator workspaces, clipping, captions, rendering and connected-account publishing.
-- YAPSPAWN intelligence: creator ranking, workflow decisions and optional model-based packaging.
-- Worker: claims jobs, delegates to PeakCut, polls results and reports status.
-- Rising monitor: optionally polls PeakCut's YouTube rising feed and imports unseen rising uploads.
+## Runtime boundaries
 
-## Data flow
-1. Search queries go to PeakCut discovery and optionally YouTube Data API.
-2. User imports selected creators.
-3. Follow creates or updates the PeakCut creator workspace and can enable live auto-watch.
-4. Video jobs enter PostgreSQL.
-5. Worker claims a job, asks PeakCut to process it, polls status and stores the result.
-6. User reviews clips and requests publishing through PeakCut's connected-account queue.
+- **Phone PWA:** creator registry, monitoring controls, job queue, clip review and publishing approvals. No media processing.
+- **Control plane:** FastAPI, PostgreSQL, creator intelligence and durable jobs/worker leases.
+- **Acquisition:** yt-dlp downloads supported YouTube, Twitch and Kick URLs in the remote worker.
+- **Analysis:** FFmpeg extracts one-second audio energy and detects visual scene changes. If configured, a transcription endpoint transcribes each candidate window and an AI chat model ranks the supplied dialogue for likely standout moments. This is speech-aware, not visual gameplay understanding.
+- **Rendering:** FFmpeg creates vertical MP4 output from the highest-ranked candidate.
+- **Packaging:** YAPSPAWN creates hook/caption/tags through an optional OpenAI-compatible endpoint; deterministic fallback is used when no model is configured.
+- **Publishing:** Postiz Public API lists connected channels, imports media from the stored signed URL, and creates drafts/scheduled/immediate posts. It requires user-supplied Postiz credentials and connected social accounts.
+- **Storage:** Neon PostgreSQL plus Neon S3-compatible object storage. Do not rely on ephemeral worker disk for completed outputs.
 
-## Boundaries
-PeakCut remains the media engine; YAPSPAWN does not duplicate its FFmpeg/transcription pipeline. PeakCut already has creator discovery, live discovery, creator profiles, game-aware clipping, YouTube rising feed and social posting. A remote worker must be able to reach PeakCut; a Termux localhost service on the phone is not remotely reachable by a cloud worker. No foundation model is trained from scratch. Serverless control-plane hosting is not a substitute for long-running video processing. Jobs remain durable while workers are offline.
+## Processing flow
+
+1. Register or discover creators.
+2. Monitor YouTube RSS and Twitch archived VODs on scheduled worker loops; Kick creator monitoring remains a future provider integration.
+3. Queue newly discovered or manually submitted source URLs.
+4. Worker acquires source media using yt-dlp.
+5. Activity analyzer ranks candidate moments using audio energy and scene-change density.
+6. FFmpeg renders a vertical clip and stores it in object storage.
+7. Packaging generates caption metadata.
+8. Human reviews the clip and caption.
+9. Postiz uploads the clip and saves a draft, schedules or publishes on selected connected channels.
+
+## Release gates
+
+Do not claim the product is production-ready until a real worker processes a representative source end-to-end, output playback is verified, Postiz publishing is tested for each target platform, and clip ranking is evaluated against manually labelled gaming footage.

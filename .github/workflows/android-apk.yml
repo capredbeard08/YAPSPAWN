@@ -1,0 +1,69 @@
+name: YAPSPAWN Android APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: API base URL embedded in the APK
+        required: false
+        default: https://yapspawn.vercel.app
+concurrency:
+  group: yapspawn-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android project files
+        run: |
+          mkdir -p /tmp/yapspawn-android
+          flutter create --platforms=android --org com.yapspawn --project-name yapspawn /tmp/yapspawn-android
+          sed -i 's/android:label="yapspawn"/android:label="YAPSPAWN"/' /tmp/yapspawn-android/android/app/src/main/AndroidManifest.xml
+          cp mobile/app/pubspec.yaml /tmp/yapspawn-android/pubspec.yaml
+          rm -rf /tmp/yapspawn-android/lib /tmp/yapspawn-android/test
+          cp -R mobile/app/lib /tmp/yapspawn-android/lib
+          cp -R mobile/app/test /tmp/yapspawn-android/test
+          mkdir -p /tmp/yapspawn-android/assets
+          base64 -d mobile/app/assets/yapspawn_mascot.png.b64 > /tmp/yapspawn-android/assets/yapspawn_mascot.png
+      - name: Resolve packages
+        working-directory: /tmp/yapspawn-android
+        run: flutter pub get
+      - name: Generate launcher icon
+        working-directory: /tmp/yapspawn-android
+        run: dart run flutter_launcher_icons
+      - name: Analyze Dart
+        working-directory: /tmp/yapspawn-android
+        run: flutter analyze --no-pub --no-fatal-infos
+      - name: Run Flutter tests
+        working-directory: /tmp/yapspawn-android
+        run: flutter test --no-pub
+      - name: Build release APK
+        working-directory: /tmp/yapspawn-android
+        env:
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://yapspawn.vercel.app' }}
+        run: flutter build apk --release --dart-define=YAPSPAWN_API_BASE_URL="$API_BASE_URL"
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: yapspawn-android-apk
+          path: /tmp/yapspawn-android/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

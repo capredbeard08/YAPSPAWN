@@ -6,44 +6,39 @@ services:
       POSTGRES_DB: yapspawn
       POSTGRES_USER: yapspawn
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in backend/.env}
-    volumes:
-      - yapspawn_pg:/var/lib/postgresql/data
+    volumes: ["yapspawn_pg:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL","pg_isready -U yapspawn -d yapspawn"]
       interval: 5s
       timeout: 5s
       retries: 10
   api:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
+    build: {context: .., dockerfile: backend/Dockerfile}
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://yapspawn:${POSTGRES_PASSWORD}@db:5432/yapspawn
-    ports:
-      - "8000:8000"
+      MEDIA_STORAGE_DIR: /data/media
+    volumes: ["yapspawn_media:/data/media"]
+    ports: ["8000:8000"]
     depends_on:
-      db:
-        condition: service_healthy
+      db: {condition: service_healthy}
     restart: unless-stopped
   worker:
-    build:
-      context: ..
-      dockerfile: backend/Dockerfile
-    command: ["python","-m","app.worker"]
+    build: {context: .., dockerfile: backend/MediaWorker.Dockerfile}
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://yapspawn:${POSTGRES_PASSWORD}@db:5432/yapspawn
       YAPSPAWN_API_URL: http://api:8000
-    depends_on:
-      - api
+      MEDIA_STORAGE_DIR: /data/media
+    volumes: ["yapspawn_media:/data/media"]
+    depends_on: [api]
     restart: unless-stopped
   tunnel:
     image: cloudflare/cloudflared:latest
     command: tunnel --no-autoupdate --url http://api:8000
-    depends_on:
-      - api
+    depends_on: [api]
     profiles: ["tunnel"]
     restart: unless-stopped
 volumes:
   yapspawn_pg:
+  yapspawn_media:

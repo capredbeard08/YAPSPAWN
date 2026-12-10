@@ -47,7 +47,7 @@ class WorkerHeartbeat(BaseModel):
 class WorkerComplete(BaseModel):
     worker_id: str
     result: dict[str, Any] = {}
-    output_url: HttpUrl | None = None
+    output_url: str | None = None
 class WorkerFail(BaseModel):
     worker_id: str
     reason: str

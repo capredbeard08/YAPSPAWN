@@ -1,25 +1,25 @@
 # Architecture Decisions
 
 ## ADR-001: YAPSPAWN is not Syncral
-YAPSPAWN is a modular creator-intelligence and clipping platform. It does not inherit Syncral's pipeline, assumptions or implementation. Components are independently replaceable and communicate through the YAPSPAWN API and durable records.
+YAPSPAWN is a modular creator-intelligence and clipping platform. Components are independently replaceable and communicate through stable internal contracts and durable records.
 
 ## ADR-002: Phone is control plane only
-The Android app manages and monitors work. Media acquisition, transcription, analysis and rendering run remotely. Avoid large media downloads and local model inference on the phone.
+The Android app manages and monitors work. Acquisition, transcription, analysis and rendering run remotely.
 
-## ADR-003: PostgreSQL is the initial source of truth
-Creator records, video records, job state, review decisions and publishing metadata are persisted centrally. The initial queue is database-backed to avoid requiring Redis before scale demonstrates a need.
+## ADR-003: PostgreSQL is the source of truth
+Creator records, video records, job state, review decisions and publishing metadata are persisted centrally. The initial queue is database-backed.
 
-## ADR-004: PeakCut is retained pending inspection
-The existing PeakCut installation is valuable prior work. Do not reinstall, replace or duplicate it until its actual repository, capabilities, API and runtime are inspected. Integrate through an adapter.
+## ADR-004: Use independent open-source media components
+The target stack is yt-dlp for acquisition, a YAPSPAWN-owned gaming-aware analysis/ranking layer with optional ClipsAI assistance, FFmpeg for rendering, YAPSPAWN intelligence for packaging, and Postiz for publishing. Legacy PeakCut references are temporary migration debt, not an architectural dependency.
 
 ## ADR-005: Discovery differs from monitoring
-Search providers discover new creators and videos. Feed/source adapters monitor known creators. The two functions have separate interfaces and can be replaced independently.
+Search providers discover new creators and videos. Feed/source adapters monitor known creators. These functions have separate interfaces and can be replaced independently.
 
-## ADR-006: Publishing is a separate subsystem
-Inspect PeakCut publishing first. Postiz remains an optional candidate, not a mandatory dependency. Keep platform credentials server-side and use supported authorisation flows.
+## ADR-006: Publishing is separate
+Postiz is the preferred open-source publishing candidate. Its API contract and each target platform must be verified before activation. Credentials remain server-side.
 
 ## ADR-007: Zero upfront cost is a hard constraint
-Do not introduce paid hosting, paid model APIs, paid schedulers or card-dependent trials as required infrastructure. Free tiers and community compute must be verified against current limits. A free worker may be intermittent; the durable queue must tolerate that.
+Do not introduce paid hosting, paid model APIs, paid schedulers or card-dependent trials as required infrastructure. The durable queue must tolerate intermittent free compute.
 
 ## ADR-008: Build the intelligence layer, do not train a foundation model
-YAPSPAWN owns its orchestration, ranking logic, feedback loop and provider interfaces. Existing open models may provide inference. No assumption that a large model must run continuously or on the phone.
+YAPSPAWN owns orchestration, ranking logic, feedback and provider interfaces. Existing open models may provide inference; no large model runs on the phone.

@@ -1,0 +1,19 @@
+[project]
+name = "yapspawn"
+version = "0.1.0"
+description = "YAPSPAWN gaming creator clipping backend"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "SQLAlchemy[asyncio]>=2.0,<3",
+  "asyncpg>=0.29,<1",
+  "pydantic-settings>=2.5,<3",
+  "httpx>=0.27,<1",
+  "boto3>=1.35,<2",
+]
+
+[tool.vercel]
+# Route Vercel through the existing shim, which adds backend/ to sys.path
+# before importing app.main. This preserves the backend's existing imports.
+entrypoint = "api.index:app"
