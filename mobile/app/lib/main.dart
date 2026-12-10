@@ -232,11 +232,6 @@ class _AppGateState extends State<AppGate> {
     setState(() => token = null);
   }
 
-  @override
-  void dispose() {
-    _linkSubscription?.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
