@@ -2,7 +2,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = "YAPSPAWN"
+    app_name: str = "Syncral"
     database_url: str = "postgresql+asyncpg://yapspawn:yapspawn@localhost:5432/yapspawn"
     app_token: str = ""
     worker_token: str = ""

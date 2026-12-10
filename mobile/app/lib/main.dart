@@ -6,14 +6,17 @@ import 'clip_review.dart';
 import 'studio_pages.dart';
 
 const apiBase = String.fromEnvironment(
-  'YAPSPAWN_API_BASE_URL',
-  defaultValue: 'https://yapspawn.vercel.app',
+  'SYNCRAL_API_BASE_URL',
+  defaultValue: String.fromEnvironment(
+    'YAPSPAWN_API_BASE_URL',
+    defaultValue: 'https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app',
+  ),
 );
 const storage = FlutterSecureStorage();
 const violet = Color(0xFF7652D6);
 const orange = Color(0xFFB8FF00);
 
-void main() => runApp(const YapspawnApp());
+void main() => runApp(const SyncralApp());
 
 
 class BrandSplashScreen extends StatefulWidget {
@@ -71,7 +74,7 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
                   Image.asset('assets/yapspawn_mascot.png', width: 236, height: 236),
                   const SizedBox(height: 18),
                   const Text(
-                    'YAPSPAWN',
+                    'Syncral',
                     style: TextStyle(
                       color: Color(0xFFB8FF00),
                       fontSize: 30,
@@ -98,12 +101,12 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
   }
 }
 
-class YapspawnApp extends StatelessWidget {
-  const YapspawnApp({super.key});
+class SyncralApp extends StatelessWidget {
+  const SyncralApp({super.key});
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'YAPSPAWN',
+        title: 'Syncral',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
@@ -280,7 +283,7 @@ class _LoginPageState extends State<LoginPage> {
                       child: ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.asset('assets/yapspawn_mascot.png', fit: BoxFit.cover)),
                     ),
                     const SizedBox(height: 25),
-                    const Text('YAPSPAWN',
+                    const Text('Syncral',
                         style: TextStyle(
                             fontSize: 13,
                             letterSpacing: 3,
@@ -778,7 +781,7 @@ class _DashboardState extends State<Dashboard> {
           title: const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('YAPSPAWN', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 2)),
+              Text('Syncral', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 2)),
               Text('CREATOR STUDIO',
                   style: TextStyle(fontSize: 10, color: Color(0xFF9A9DA8), letterSpacing: 1.4)),
             ],
@@ -803,6 +806,7 @@ class _DashboardState extends State<Dashboard> {
                       builder: (_) => ClipReviewScreen(apiBase: apiBase, token: widget.token, job: job),
                     )),
                   ),
+                  AutonomyPage(apiBase: apiBase, token: widget.token),
                 ],
               ),
         bottomNavigationBar: NavigationBar(
@@ -816,6 +820,7 @@ class _DashboardState extends State<Dashboard> {
             NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people_rounded), label: 'Creators'),
             NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library_rounded), label: 'Content'),
             NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded), label: 'Publish'),
+            NavigationDestination(icon: Icon(Icons.smart_toy_outlined), selectedIcon: Icon(Icons.smart_toy_rounded), label: 'Autonomy'),
           ],
         ),
       );

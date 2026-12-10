@@ -51,7 +51,31 @@ async def search_creators(query: str) -> list[dict]:
             pass
     return rows
 
-DISCOVERY_TERMS=["GTA VI streamer","GTA 6 roleplay","GTA RP streamer","Fortnite streamer","Minecraft streamer","Valorant streamer","Call of Duty Warzone streamer","EA Sports FC streamer","FIFA streamer","Roblox streamer","Apex Legends streamer","Rocket League streamer","Counter-Strike 2 streamer","Overwatch streamer","Rainbow Six Siege streamer","PUBG streamer","horror game streamer","racing game streamer","variety gaming streamer","gaming livestream"]
+DISCOVERY_TERMS=[
+    "variety creator", "comedy creator", "stand up comedy clips", "sketch comedy creator",
+    "podcast highlights", "interview highlights", "celebrity interviews", "reaction creator",
+    "viral internet moments", "internet culture commentary", "movie discussion creator",
+    "TV show discussion creator", "anime discussion creator", "music commentary creator",
+    "music performance creator", "sports commentary creator", "football creator",
+    "basketball creator", "reality television commentary", "food creator",
+    "cooking tutorial creator", "travel vlogger", "lifestyle creator", "fashion creator",
+    "beauty creator", "fitness creator", "wellness creator", "technology creator",
+    "tech review creator", "AI technology creator", "science explainer creator",
+    "education explainer creator", "history documentary creator", "language learning creator",
+    "business creator", "entrepreneurship creator", "personal finance creator",
+    "economics commentary creator", "current events commentary creator", "news explainer creator",
+    "political commentary creator", "DIY creator", "home improvement creator",
+    "art and design creator", "photography creator", "book review creator",
+    "parenting family creator", "pet creator", "nature wildlife creator",
+    "automotive creator", "car review creator", "outdoor adventure creator",
+    "documentary creator", "live event highlights",
+    "GTA VI streamer", "GTA 6 roleplay", "GTA RP streamer", "Fortnite streamer",
+    "Minecraft streamer", "Valorant streamer", "Call of Duty Warzone streamer",
+    "EA Sports FC streamer", "FIFA streamer", "Roblox streamer", "Apex Legends streamer",
+    "Rocket League streamer", "Counter-Strike 2 streamer", "Overwatch streamer",
+    "Rainbow Six Siege streamer", "PUBG streamer", "horror game streamer",
+    "racing game streamer", "variety gaming streamer", "gaming livestream"
+]
 
 async def discover_many():
     if not settings.youtube_api_key and not (settings.twitch_client_id and settings.twitch_client_secret): return []

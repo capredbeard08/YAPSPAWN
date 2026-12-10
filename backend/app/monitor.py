@@ -8,8 +8,18 @@ from app.adapters.discovery import discover_many
 from app.adapters.twitch import list_twitch_videos
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Creator, VideoJob
+from app.models import Creator, VideoJob, SyncralControl
 ATOM="{http://www.w3.org/2005/Atom}"
+
+async def _autonomy_is_active():
+    try:
+        async with SessionLocal() as session:
+            control=await session.get(SyncralControl,"default")
+            return bool(control and control.activated and not control.paused)
+    except Exception:
+        # The API may still be creating the control table during cold start.
+        # Keep the loops dormant and retry on their next short poll.
+        return False
 
 async def import_rising_uploads():
     async with SessionLocal() as session:
@@ -55,22 +65,26 @@ async def expand_creator_pool():
         for item in candidates:
             key=(item["platform"],item["platform_creator_id"].lower())
             if key in existing: continue
-            session.add(Creator(platform=item["platform"],platform_creator_id=item["platform_creator_id"],display_name=item["display_name"],profile_url=item["profile_url"],channels=item["channels"],metadata_json=item["metadata_json"],status="discovered",monitor_enabled=False)); existing.add(key); added+=1
+            session.add(Creator(platform=item["platform"],platform_creator_id=item["platform_creator_id"],display_name=item["display_name"],profile_url=item["profile_url"],channels=item["channels"],metadata_json=item["metadata_json"],status="discovered",monitor_enabled=True)); existing.add(key); added+=1
         await session.commit()
     return {"candidates":len(candidates),"added":added}
 
 async def discovery_loop(stop):
     while not stop.is_set():
-        if settings.auto_discover:
+        active=await _autonomy_is_active()
+        if settings.auto_discover and active:
             try: await expand_creator_pool()
             except Exception: pass
-        try: await asyncio.wait_for(stop.wait(),timeout=max(1800,settings.discovery_interval_seconds))
+        timeout=max(1800,settings.discovery_interval_seconds) if active else 30
+        try: await asyncio.wait_for(stop.wait(),timeout=timeout)
         except asyncio.TimeoutError: pass
 
 async def monitor_loop(stop):
     while not stop.is_set():
-        if settings.auto_monitor_rising:
+        active=await _autonomy_is_active()
+        if settings.auto_monitor_rising and active:
             try: await import_rising_uploads()
             except Exception: pass
-        try: await asyncio.wait_for(stop.wait(),timeout=max(120,settings.rising_monitor_seconds))
+        timeout=max(120,settings.rising_monitor_seconds) if active else 30
+        try: await asyncio.wait_for(stop.wait(),timeout=timeout)
         except asyncio.TimeoutError: pass

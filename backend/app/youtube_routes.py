@@ -1,6 +1,7 @@
 """First-party YouTube OAuth and durable publishing queue."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from uuid import UUID
 
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
-from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask
+from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask, SyncralControl, SyncralPublishSlot
 from app.security import require_app_token, require_worker_token
 from app.storage import create_playback_url
 from app.adapters.youtube_publish import YouTubeConfigurationError, channel_identity, decrypt_credentials, encrypt_credentials, oauth_flow, video_status
@@ -40,6 +41,7 @@ async def youtube_connect():
         raise HTTPException(503, str(exc))
 
 
+@public.get("/oauth/youtube/callback")
 @public.get("/v1/youtube/oauth/callback")
 async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = Depends(get_session)):
     try:
@@ -57,7 +59,7 @@ async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = 
             row.channel_title = identity["channel_title"]
             row.encrypted_credentials = encrypted
         await session.commit()
-        return {"connected": True, **identity, "message": "YouTube channel connected. Return to YAPSPAWN."}
+        return {"connected": True, **identity, "message": "YouTube channel connected. Return to Syncral."}
     except (BadSignature, SignatureExpired):
         raise HTTPException(400, "YouTube authorization state is invalid or expired")
     except YouTubeConfigurationError as exc:
@@ -84,6 +86,9 @@ async def youtube_disconnect(channel_id: str, session: AsyncSession = Depends(ge
 
 @protected.post("/jobs/{job_id}/publish/youtube", status_code=202)
 async def publish_youtube(job_id: UUID, payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    control = await session.get(SyncralControl, "default")
+    if control is None or not control.activated or control.paused:
+        raise HTTPException(409, "Activate Syncral before publishing")
     job = await session.get(VideoJob, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
@@ -115,7 +120,7 @@ async def publish_youtube(job_id: UUID, payload: dict = Body(...), session: Asyn
     if privacy not in {"private", "unlisted", "public"}:
         raise HTTPException(400, "privacy_status must be private, unlisted or public")
     metadata = {
-        "title": str(payload.get("title") or (job.result_json or {}).get("title") or "YAPSPAWN gaming clip")[:100],
+        "title": str(payload.get("title") or (job.result_json or {}).get("title") or "Syncral entertainment highlight")[:100],
         "description": str(payload.get("description") or (job.result_json or {}).get("caption") or "")[:5000],
         "tags": [str(tag)[:30] for tag in (payload.get("tags") or [])[:500]],
         "privacy_status": privacy,
@@ -163,6 +168,9 @@ async def youtube_video_status(video_id: str, channel_id: str, session: AsyncSes
 
 @worker.post("/youtube/claim")
 async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    control = await session.get(SyncralControl, "default")
+    if control is None or not control.activated or control.paused:
+        return None
     now = datetime.now(timezone.utc)
     task = await session.scalar(
         select(YouTubePublishTask)
@@ -173,6 +181,26 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
     )
     if task is None:
         return None
+    metadata = task.metadata_json or {}
+    if metadata.get("autonomous"):
+        control = await session.get(SyncralControl, "default")
+        slot_time = metadata.get("scheduled_slot")
+        local_now = datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos")) if control else None
+        scheduled_date = metadata.get("scheduled_date")
+        missed = False
+        if local_now is not None and scheduled_date == local_now.date().isoformat() and slot_time:
+            hour, minute = map(int, slot_time.split(":"))
+            due = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            missed = local_now - due > timedelta(minutes=20)
+        if control is None or not control.activated or control.paused or slot_time not in (control.schedule_slots or []) or scheduled_date != (local_now.date().isoformat() if local_now else None) or missed:
+            task.status = "cancelled"
+            task.failure_reason = "Owner paused Syncral, changed the schedule, or the publishing window expired"
+            slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
+            if slot is not None:
+                slot.status = "cancelled"
+                slot.reason = task.failure_reason
+            await session.commit()
+            return None
     connection = await session.scalar(select(YouTubeConnection).where(YouTubeConnection.channel_id == task.channel_id))
     job = await session.get(VideoJob, task.job_id)
     if connection is None or job is None or not (job.result_json or {}).get("storage_key"):
@@ -215,6 +243,9 @@ async def complete_youtube_publish(task_id: UUID, payload: dict = Body(...), ses
     task.result_json = result
     task.failure_reason = None
     task.lease_expires_at = None
+    slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
+    if slot is not None:
+        slot.status = "published"
     job = await session.get(VideoJob, task.job_id)
     if job is not None:
         job.result_json = {**(job.result_json or {}), "youtube": {**result, "channel_id": task.channel_id, "uploaded_at": datetime.now(timezone.utc).isoformat()}}
@@ -234,5 +265,9 @@ async def fail_youtube_publish(task_id: UUID, payload: dict = Body(...), session
         task.worker_id = None
     else:
         task.status = "failed"
+    slot = await session.scalar(select(SyncralPublishSlot).where(SyncralPublishSlot.publish_task_id == task.id))
+    if slot is not None:
+        slot.status = "retrying" if task.status == "queued" else "failed"
+        slot.reason = task.failure_reason
     await session.commit()
     return {"ok": True, "task_id": str(task.id), "status": task.status}

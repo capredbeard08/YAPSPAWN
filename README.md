@@ -1,6 +1,6 @@
-# YAPSPAWN
+# Syncral — Autonomous Entertainment Media Engine
 
-Phone-operated creator intelligence and remote clipping platform. The Android PWA is the control surface; all acquisition, analysis and rendering run in a remote worker.
+Autonomous, phone-operated entertainment clipping and publishing platform. The Android app is the command centre; acquisition, analysis, rendering and publishing run in the remote worker. Syncral requires explicit one-time owner activation before discovery, processing or publishing begins.
 
 ## Implemented in this branch
 
@@ -35,9 +35,9 @@ Set Vercel Production environment variables before production activation:
 
 - `APP_TOKEN`, `WORKER_TOKEN` (different strong secrets)
 - `DATABASE_URL`
-- `YAPSPAWN_API_URL`
+- `Syncral_API_URL`
 - `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_S3_BUCKET`
-- `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REDIRECT_URI` (for example `https://YOUR_API_HOST/v1/youtube/oauth/callback`)
+- `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REDIRECT_URI` (for example `https://YOUR_API_HOST/oauth/youtube/callback`)
 - `YOUTUBE_OAUTH_STATE_SECRET` (long random secret)
 - `YOUTUBE_TOKEN_ENCRYPTION_KEY` (generate once with `Fernet.generate_key()`; keep stable or stored tokens cannot be decrypted)
 
@@ -61,7 +61,7 @@ The phone remains a control and review device. Vercel Hobby resources are suitab
 
 ## YouTube cloud acquisition
 
-YouTube may block cloud-hosted yt-dlp requests with a bot check. YAPSPAWN supports an optional authenticated session cookie export:
+YouTube may block cloud-hosted yt-dlp requests with a bot check. Syncral supports an optional authenticated session cookie export:
 
 1. Export a signed-in YouTube browser session as a Netscape-format `cookies.txt` file using a trusted local browser extension or browser tooling.
 2. Base64-encode the file locally (do not paste its contents into chat, source control, or logs).
@@ -76,9 +76,19 @@ The worker writes the cookie file into a private temporary directory with owner-
 1. In Google Cloud Console, create an OAuth 2.0 **Web application** client and enable YouTube Data API v3.
 2. Add the exact `YOUTUBE_OAUTH_REDIRECT_URI` as an authorized redirect URI on that client.
 3. Configure the five `YOUTUBE_OAUTH_*` / `YOUTUBE_TOKEN_ENCRYPTION_KEY` environment variables above. Generate the Fernet key locally with Python's `Fernet.generate_key()`; never commit it or paste it into chat.
-4. Call `GET /v1/youtube/connect` with the YAPSPAWN app token, open the returned `authorization_url`, and grant `youtube.upload` and `youtube.readonly` permissions (uploading and identifying the connected channel).
+4. Call `GET /v1/youtube/connect` with the Syncral app token, open the returned `authorization_url`, and grant `youtube.upload` and `youtube.readonly` permissions (uploading and identifying the connected channel).
 5. The callback stores the refresh token encrypted in PostgreSQL. List connected channels with `GET /v1/youtube/connections`.
 6. Queue a completed stored clip with `POST /v1/jobs/{job_id}/publish/youtube`, passing `channel_id`, optional title/description/tags, and either a privacy status or a future ISO-8601 `publish_at` value. The API stores a durable task; the remote media worker downloads the private clip and performs the resumable upload outside the serverless request. Scheduled uploads are created as private videos with YouTube's `publishAt` field.
 7. Check task progress with `GET /v1/youtube/publish-tasks/{task_id}`. After upload, check YouTube processing with `GET /v1/youtube/videos/{video_id}/status?channel_id=...`.
 
 Uploads use YouTube's resumable upload client. A successful API upload is not the same as a fully processed or publicly viewable video; check processing status before treating publication as complete. YouTube API projects can be subject to verification and quota restrictions. No Postiz service or API key is required.
+
+
+## Syncral autonomous operation
+
+- Owner activation is explicit and one-time: connect a YouTube channel, select it in the app, and confirm autonomous operation.
+- Before activation, creator discovery, source monitoring, job processing and YouTube publishing remain gated off.
+- After activation, Syncral prepares content in the background. Publishing is disabled until the owner saves a schedule; the owner chooses every daily publishing time and therefore controls the number of posts. An empty schedule means no automatic publishing. There is no preset four-post timetable or daily quota.
+- Four is a hard daily maximum, not a quota. A slot is skipped when no completed, unpublished clip is available.
+- The owner can pause and resume autonomous operation from the Android command centre.
+- The initial implementation uses the existing YouTube/Twitch discovery and monitoring providers. All-entertainment classification and additional source/provider coverage remain separate implementation work; the UI must not imply that every category is already supported.
