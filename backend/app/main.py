@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
 from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
-from app.adapters.postiz import PostizClient, PostizUnavailable
 from app.adapters.twitch import resolve_twitch_user
 from app.storage import create_playback_url
 from app.config import settings
@@ -20,6 +19,7 @@ from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence
 from app.monitor import expand_creator_pool, import_rising_uploads
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
+from app.youtube_routes import protected as youtube_api, public as youtube_public, worker as youtube_worker
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -63,7 +63,7 @@ async def capabilities():
         "youtube_rss_monitoring": True,
         "youtube_cookie_auth": bool(settings.youtube_cookies or settings.youtube_cookies_b64),
         "twitch_discovery_and_monitoring": bool(settings.twitch_client_id and settings.twitch_client_secret),
-        "postiz": bool(settings.postiz_api_key),
+        "youtube_publishing": bool(settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret and settings.youtube_oauth_redirect_uri and settings.youtube_oauth_state_secret and settings.youtube_token_encryption_key),
         "object_storage": bool(settings.aws_endpoint_url_s3 and settings.aws_access_key_id and settings.aws_secret_access_key and settings.aws_s3_bucket),
         "transcription": bool(settings.transcription_base_url and settings.transcription_model),
         "ai_ranking": bool(settings.ai_base_url and settings.ai_model),
@@ -218,48 +218,6 @@ async def monitor_run():
     try: return await import_rising_uploads()
     except Exception as exc: raise HTTPException(502,"Monitoring failed: "+type(exc).__name__)
 
-@api.get("/integrations")
-async def integrations():
-    if not settings.postiz_api_key:
-        return {"configured":False,"provider":"Postiz","channels":[],"message":"Add POSTIZ_API_KEY to connect Postiz."}
-    try:
-        channels=await PostizClient().integrations()
-        return {"configured":True,"provider":"Postiz","channels":channels}
-    except PostizUnavailable as exc:
-        raise HTTPException(502,str(exc))
-
-
-@api.post("/jobs/{job_id}/publish")
-async def publish_job(job_id:UUID,payload:dict=Body(...),session:AsyncSession=Depends(get_session)):
-    job=await session.get(VideoJob,job_id)
-    if not job: raise HTTPException(404,"Job not found")
-    if job.status!=JobStatus.completed or not job.output_url:
-        raise HTTPException(409,"Only completed jobs with a stored clip can be published")
-    integration_ids=payload.get("integration_ids") or []
-    caption=str(payload.get("caption") or job.result_json.get("caption") or job.metadata_json.get("title") or "New gaming clip")
-    post_type=str(payload.get("type") or "draft")
-    try:
-        client=PostizClient()
-        storage_key=(job.result_json or {}).get("storage_key")
-        if not storage_key: raise HTTPException(409,"The stored media key is missing")
-        media_url=create_playback_url(storage_key,3600)
-        media=await client.upload_from_url(media_url)
-        scheduled_at=payload.get("scheduled_at")
-        publish_at=datetime.fromisoformat(scheduled_at.replace("Z","+00:00")) if scheduled_at else None
-        result=await client.create_post(
-            integration_ids=[str(value) for value in integration_ids],
-            content=caption,
-            media={"id":media["id"],"path":media["path"]},
-            post_type=post_type,
-            publish_at=publish_at,
-            platform_settings=payload.get("settings") or {"__type":"general"},
-        )
-        job.result_json={**(job.result_json or {}),"postiz":{"media_id":media["id"],"posts":result,"type":post_type}}
-        await session.commit()
-        return {"ok":True,"media":media,"posts":result,"type":post_type}
-    except (PostizUnavailable,ValueError) as exc:
-        raise HTTPException(502,str(exc))
-
 @api.get("/worker/status")
 async def worker_status(session:AsyncSession=Depends(get_session)):
     now=datetime.now(timezone.utc)
@@ -320,7 +278,7 @@ async def fail_job(job_id:UUID,payload:WorkerFail,session:AsyncSession=Depends(g
     else: job.status=JobStatus.failed
     await session.commit(); return job_out(job)
 
-app.include_router(api); app.include_router(worker)
+app.include_router(api); app.include_router(worker); app.include_router(youtube_api); app.include_router(youtube_public); app.include_router(youtube_worker)
 WEB_DIR=Path(__file__).resolve().parents[2]/"web"
 if not WEB_DIR.is_dir(): WEB_DIR=Path(__file__).resolve().parents[1]/"web"
 MEDIA_DIR=Path(settings.media_storage_dir)
