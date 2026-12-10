@@ -59,7 +59,7 @@ jobs:
               manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
           p.write_text(manifest)
           if 'android.permission.INTERNET' not in manifest:
-              manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.INTERNET" />\\n    <application', 1)
+              manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
               p.write_text(manifest)
           root = ET.parse(p).getroot()
           android = '{http://schemas.android.com/apk/res/android}'
