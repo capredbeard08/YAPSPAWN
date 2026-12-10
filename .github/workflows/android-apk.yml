@@ -58,14 +58,10 @@ jobs:
               '''
               manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
           p.write_text(manifest)
+          if 'android.permission.INTERNET' not in manifest:
+              manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.INTERNET" />\\n    <application', 1)
+              p.write_text(manifest)
           root = ET.parse(p).getroot()
-          android_permission = '{http://schemas.android.com/apk/res/android}name'
-          if not any(node.tag == 'uses-permission' and node.get(android_permission) == 'android.permission.INTERNET' for node in root):
-              permission = ET.Element('uses-permission')
-              permission.set(android_permission, 'android.permission.INTERNET')
-              root.insert(0, permission)
-              ET.indent(root, space='    ')
-              ET.ElementTree(root).write(p, encoding='utf-8', xml_declaration=True)
           android = '{http://schemas.android.com/apk/res/android}'
           embedding = [node for node in root.iter('meta-data')
                        if node.get(android + 'name') == 'flutterEmbedding'
