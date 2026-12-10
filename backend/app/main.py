@@ -86,14 +86,16 @@ def _google_state_serializer():
 
 
 @app.get("/auth/google/start")
-async def google_signin_start(code_challenge: str = ""):
+async def google_signin_start(code_challenge: str = "", client: str = "mobile"):
     if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
             and settings.google_signin_redirect_uri and settings.syncral_owner_email
             and settings.youtube_oauth_state_secret):
         raise HTTPException(503, "Google sign-in configuration is incomplete")
     if len(code_challenge) != 43 or not all(ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in code_challenge):
         raise HTTPException(400, "A valid PKCE challenge is required")
-    state = _google_state_serializer().dumps({"purpose": "syncral-login", "code_challenge": code_challenge})
+    if client not in {"mobile", "web"}:
+        raise HTTPException(400, "Unsupported sign-in client")
+    state = _google_state_serializer().dumps({"purpose": "syncral-login", "code_challenge": code_challenge, "client": client})
     params = {
         "client_id": settings.youtube_oauth_client_id,
         "redirect_uri": settings.google_signin_redirect_uri,
@@ -109,6 +111,13 @@ async def google_signin_start(code_challenge: str = ""):
 @app.get("/auth/google/callback")
 async def google_signin_callback(code: str = "", state: str = "", error: str = "", session: AsyncSession = Depends(get_session)):
     if error:
+        if state:
+            try:
+                claims = _google_state_serializer().loads(state, max_age=600)
+                if claims.get("client") == "web":
+                    return RedirectResponse("/?auth_error=google_signin_cancelled")
+            except (BadSignature, SignatureExpired):
+                pass
         return RedirectResponse("syncral://auth?error=google_signin_cancelled")
     try:
         state_claims = _google_state_serializer().loads(state, max_age=600)
@@ -117,6 +126,8 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
     except (BadSignature, SignatureExpired):
         return RedirectResponse("syncral://auth?error=signin_state_expired")
     if not code:
+        if state_claims.get("client") == "web":
+            return RedirectResponse("/?auth_error=missing_authorization_code")
         return RedirectResponse("syncral://auth?error=missing_authorization_code")
     if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
             and settings.google_signin_redirect_uri and settings.syncral_owner_email):
@@ -134,16 +145,22 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
             headers={"Accept": "application/json"},
         )
         if token_response.status_code != 200:
+            if state_claims.get("client") == "web":
+                return RedirectResponse("/?auth_error=google_token_exchange_failed")
             return RedirectResponse("syncral://auth?error=google_token_exchange_failed")
         token_data = token_response.json()
         id_token = token_data.get("id_token")
         if not id_token:
+            if state_claims.get("client") == "web":
+                return RedirectResponse("/?auth_error=google_identity_missing")
             return RedirectResponse("syncral://auth?error=google_identity_missing")
         identity_response = await client.get(
             "https://oauth2.googleapis.com/tokeninfo",
             params={"id_token": id_token},
         )
         if identity_response.status_code != 200:
+            if state_claims.get("client") == "web":
+                return RedirectResponse("/?auth_error=google_identity_invalid")
             return RedirectResponse("syncral://auth?error=google_identity_invalid")
         identity = identity_response.json()
     email = str(identity.get("email") or "").lower()
@@ -152,6 +169,8 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
             or identity.get("email_verified") not in (True, "true")
             or audience != settings.youtube_oauth_client_id
             or identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com")):
+        if state_claims.get("client") == "web":
+            return RedirectResponse("/?auth_error=google_account_not_authorised")
         return RedirectResponse("syncral://auth?error=google_account_not_authorised")
     # The app receives only a short-lived, single-use code in the deep link.
     # The actual bearer session is issued later over HTTPS POST.
@@ -166,6 +185,8 @@ async def google_signin_callback(code: str = "", state: str = "", error: str = "
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
     ))
     await session.commit()
+    if state_claims.get("client") == "web":
+        return RedirectResponse("/?" + urlencode({"code": login_code}))
     return RedirectResponse("syncral://auth?" + urlencode({"code": login_code}))
 
 
