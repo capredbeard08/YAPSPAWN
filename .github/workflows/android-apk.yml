@@ -87,7 +87,7 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://syncral.invalid' }}
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || 'https://syncral.invalid' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -z "$API_BASE_URL" ]; then
             echo "Set api_base_url to the public test backend URL before building a test APK."
