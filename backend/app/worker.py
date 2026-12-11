@@ -87,6 +87,7 @@ async def maintain_lease(api, job_id):
 
 
 async def process_job(api, job):
+    """Turn one source upload into up to eight distinct, captioned vertical clips."""
     job_id = job["id"]
     lease_task = asyncio.create_task(maintain_lease(api, job_id))
     adapter = None
@@ -94,102 +95,105 @@ async def process_job(api, job):
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         adapter = YtDlpAdapter(
-            work_dir,
-            settings.ytdlp_executable,
-            settings.acquisition_timeout_seconds,
+            work_dir, settings.ytdlp_executable, settings.acquisition_timeout_seconds,
             youtube_cookies=settings.youtube_cookies,
             youtube_cookies_b64=settings.youtube_cookies_b64,
         )
         meta = await adapter.inspect(job["source_url"])
         downloaded = await adapter.download(job["source_url"], job_id)
         source = Path(downloaded["path"])
-        output = work_dir / "yapspawn-clip.mp4"
-        candidates = await ActivityClipAnalyzer().analyze(source, float(meta.get("duration") or 0))
+        candidates = await ActivityClipAnalyzer(clip_seconds=35, max_candidates=8).analyze(
+            source, float(meta.get("duration") or 0)
+        )
         if not candidates:
             raise RuntimeError("No usable clip candidates were found")
-        transcripts = []
-        transcript_segments = []
+
+        transcripts, transcript_segments = [], []
         for candidate in candidates:
             try:
-                transcript_result = await transcribe_candidate_result(
+                result = await transcribe_candidate_result(
                     source, candidate.start_seconds, candidate.end_seconds-candidate.start_seconds
                 )
-                transcripts.append(transcript_result["text"])
-                transcript_segments.append(transcript_result["segments"])
+                transcripts.append(result["text"])
+                transcript_segments.append(result["segments"])
             except Exception:
                 transcripts.append("")
                 transcript_segments.append([])
-        semantic_choice = await rank_clip_candidates(candidates, transcripts, game=str(meta.get("title") or ""))
-        selected_index = semantic_choice["index"] if semantic_choice else max(range(len(candidates)), key=lambda i:candidates[i].score)
-        selected = candidates[selected_index]
-        selected_transcript = transcripts[selected_index]
-        selected_segments = transcript_segments[selected_index]
-        clip_start = max(0.0, selected.start_seconds)
-        clip_length = max(1.0, selected.end_seconds - selected.start_seconds)
-        caption_file = work_dir / "captions.srt"
-        caption_count = write_srt(selected_segments, caption_file, clip_length) if selected_segments else 0
-        final_video_chain = "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
-        if caption_count:
-            # Burn clip-relative transcript timing into the final vertical output.
-            final_video_chain += f",subtitles=filename='{caption_file}':force_style='FontName=Arial,FontSize=18,Outline=2,Shadow=1,Alignment=2,MarginV=120'"
-        vertical_filter = (
-            "[0:v]split=2[bg][fg];"
-            "[bg]scale=720:1280:force_original_aspect_ratio=increase,"
-            "crop=720:1280,boxblur=20:10[bg];"
-            "[fg]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
-            + final_video_chain + "[v]"
-        )
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-ss", str(clip_start), "-i", str(source), "-t", str(clip_length),
-            "-filter_complex", vertical_filter, "-map", "[v]", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
-            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=900)
-        if proc.returncode or not output.exists() or output.stat().st_size == 0:
-            raise RuntimeError("FFmpeg render failed: " + stderr.decode("utf-8", "replace")[-1000:])
 
-        packaging = await package_clip(selected_transcript, game=str(meta.get("title") or ""), context=str(meta.get("title") or ""))
-        object_key = f"clips/{job_id}/yapspawn-clip.mp4"
-        output_url = await asyncio.to_thread(upload_to_storage, output, object_key)
+        # Rank all candidate moments, then render every distinct candidate (up to eight).
+        ranked = await rank_clip_candidates(candidates, transcripts, game=str(meta.get("title") or ""))
+        order = list(range(len(candidates)))
+        if ranked and isinstance(ranked.get("index"), int):
+            best = ranked["index"]
+            order = [best] + [i for i in order if i != best]
+        clips = []
+        for clip_index, candidate_index in enumerate(order[:8]):
+            candidate = candidates[candidate_index]
+            clip_start = max(0.0, candidate.start_seconds)
+            clip_length = max(1.0, candidate.end_seconds-candidate.start_seconds)
+            output = work_dir / ("clip-%02d.mp4" % (clip_index + 1))
+            caption_file = work_dir / ("captions-%02d.srt" % (clip_index + 1))
+            segments = transcript_segments[candidate_index]
+            caption_count = write_srt(segments, caption_file, clip_length) if segments else 0
+            video_chain = "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1"
+            if caption_count:
+                video_chain += ",subtitles=filename='%s':force_style='FontName=Arial,FontSize=18,Outline=2,Shadow=1,Alignment=2,MarginV=120'" % str(caption_file).replace(":", "\\:")
+            vertical_filter = (
+                "[0:v]split=2[bg][fg];"
+                "[bg]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,boxblur=20:10[bg];"
+                "[fg]scale=720:1280:force_original_aspect_ratio=decrease[fg];"
+                + video_chain + "[v]"
+            )
+            proc = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-y", "-ss", str(clip_start), "-i", str(source), "-t", str(clip_length),
+                "-filter_complex", vertical_filter, "-map", "[v]", "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=900)
+            if proc.returncode or not output.exists() or output.stat().st_size == 0:
+                raise RuntimeError("FFmpeg render failed for clip %d: " % (clip_index+1) + stderr.decode("utf-8", "replace")[-800:])
+            transcript = transcripts[candidate_index]
+            packaging = await package_clip(transcript, game=str(meta.get("title") or ""), context=str(meta.get("title") or ""))
+            object_key = "clips/%s/clip-%02d.mp4" % (job_id, clip_index+1)
+            output_url = await asyncio.to_thread(upload_to_storage, output, object_key)
+            clips.append({
+                "clip_index": clip_index, "storage_key": object_key, "output_url": output_url,
+                "bytes": output.stat().st_size, "start_seconds": clip_start,
+                "end_seconds": candidate.end_seconds, "score": candidate.score,
+                "transcript": transcript, "transcript_segments": segments,
+                "captions_burned_in": bool(caption_count), "caption_count": caption_count,
+                "hook": packaging["hook"], "caption": packaging["caption"],
+                "hashtags": packaging["hashtags"],
+            })
+
+        if not clips:
+            raise RuntimeError("No clips could be rendered")
+        first = clips[0]
         response = await api.post(
-            f"/v1/worker/{job_id}/complete",
-            json={
-                "worker_id": WORKER_ID,
-                "result": {
-                    "source": meta,
-                    "bytes": output.stat().st_size,
-                    "pipeline": "yt-dlp+ffmpeg+neon-object-storage",
-                    "selection": "transcript-aware AI ranking" if semantic_choice else "audio-energy+scene-change activity heuristic; requires human review",
-                    "selection_reason": semantic_choice["reason"] if semantic_choice else selected.reason,
-                    "transcript": selected_transcript,
-                    "transcript_segments": selected_segments,
-                    "captions_burned_in": bool(caption_count),
-                    "caption_count": caption_count,
-                    "candidate_count": len(candidates),
-                    "selected_candidate": {"start_seconds": clip_start, "end_seconds": selected.end_seconds, "score": selected.score, "reason": selected.reason},
-                    "hook": packaging["hook"],
-                    "caption": packaging["caption"],
-                    "hashtags": packaging["hashtags"],
-                    "storage_key": object_key,
-                    "storage_url_expires_in_seconds": 604800,
-                },
-                "output_url": output_url,
-            },
+            "/v1/worker/%s/complete" % job_id,
+            json={"worker_id": WORKER_ID, "result": {
+                "source": meta, "pipeline": "yt-dlp+ffmpeg+multi-clip-object-storage",
+                "selection": "AI-ranked candidates" if ranked else "audio-energy+scene-change activity heuristic",
+                "selection_reason": ranked.get("reason") if ranked else "Distinct activity windows",
+                "candidate_count": len(candidates), "clips": clips, "clip_count": len(clips),
+                "storage_key": first["storage_key"], "hook": first["hook"],
+                "caption": first["caption"], "hashtags": first["hashtags"],
+                "captions_burned_in": first["captions_burned_in"],
+            }, "output_url": first["output_url"]},
         )
         response.raise_for_status()
     finally:
-        close_adapter = getattr(adapter, "close", None)
-        if close_adapter is not None:
-            close_adapter()
+        if adapter is not None:
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                close()
         lease_task.cancel()
         try:
             await lease_task
         except asyncio.CancelledError:
             pass
-        # Source and rendered media have been uploaded; do not let long-lived
-        # workers accumulate private video files on their local disk.
         shutil.rmtree(work_dir, ignore_errors=True)
 
 

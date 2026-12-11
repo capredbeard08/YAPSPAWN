@@ -25,7 +25,7 @@ from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
 from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask, GoogleLoginCode, OwnerSession
-from app.monitor import expand_creator_pool, import_rising_uploads
+from app.monitor import expand_creator_pool, import_rising_uploads, queue_latest_creator_upload
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
 from app.youtube_routes import protected as youtube_api, public as youtube_public, worker as youtube_worker
@@ -370,6 +370,9 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
     if channel is None:
         control.paused=True; await session.commit()
         return {"active":False,"queued":0,"reason":"youtube_connection_missing"}
+    selected_creator=await session.scalar(select(Creator).where(Creator.monitor_enabled.is_(True)).limit(1))
+    if selected_creator is None:
+        return {"active":True,"queued":0,"reason":"no_source_creator_selected"}
     local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
     local_date=local_now.date().isoformat()
     slots=control.schedule_slots or []
@@ -396,31 +399,62 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
             processed.append({"slot":slot_time,"status":"skipped","reason":"missed_window"})
             continue
         candidates=list((await session.scalars(select(VideoJob).where(
-            VideoJob.status==JobStatus.completed).order_by(VideoJob.created_at.desc()).limit(100))).all())
+            VideoJob.status==JobStatus.completed,VideoJob.creator_id==selected_creator.id)
+            .order_by(VideoJob.created_at.desc()).limit(100))).all())
         selected=None
         for candidate in candidates:
             if not (candidate.result_json or {}).get("storage_key"):
                 continue
-            already=await session.scalar(select(YouTubePublishTask.id).where(
-                YouTubePublishTask.job_id==candidate.id,YouTubePublishTask.channel_id==control.channel_id,
-                YouTubePublishTask.status.in_(["queued","processing","completed"])))
-            if already:
-                continue
-            selected=candidate; break
+            result=candidate.result_json or {}
+            clips=result.get("clips") or [{"clip_index":0,"storage_key":result.get("storage_key")}]
+            available=False
+            for clip in clips:
+                clip_index=int(clip.get("clip_index",0))
+                existing_tasks=list((await session.scalars(select(YouTubePublishTask).where(
+                    YouTubePublishTask.job_id==candidate.id,YouTubePublishTask.channel_id==control.channel_id,
+                    YouTubePublishTask.status.in_(["queued","processing","completed"])))).all())
+                duplicate=any(int((task.metadata_json or {}).get("clip_index",0))==clip_index for task in existing_tasks)
+                if not duplicate and clip.get("storage_key"):
+                    available=True
+                    break
+            if available:
+                selected=candidate
+                break
         if selected is None:
-            slot.reason="No completed, unpublished clip was ready at this publishing slot"
-            processed.append({"slot":slot_time,"status":"skipped"})
+            # Keep this schedule slot open until a clip finishes processing.
+            # The scheduler polls every 30 seconds and will retry the same slot.
+            await session.delete(slot)
+            await session.flush()
+            processed.append({"slot":slot_time,"status":"waiting_for_clips"})
             continue
         result=selected.result_json or {}
-        title=str(result.get("hook") or (selected.metadata_json or {}).get("title") or "Entertainment highlight")[:100]
-        description=str(result.get("caption") or "")[:5000]
-        tags=[str(x).lstrip("#")[:30] for x in (result.get("hashtags") or [])[:30]]
+        clips=result.get("clips") or [{"clip_index":0,"storage_key":result.get("storage_key"),
+            "hook":result.get("hook"),"caption":result.get("caption"),"hashtags":result.get("hashtags") or []}]
+        chosen=None
+        for clip in clips:
+            clip_index=int(clip.get("clip_index",0))
+            existing_tasks=list((await session.scalars(select(YouTubePublishTask).where(
+                YouTubePublishTask.job_id==selected.id,YouTubePublishTask.channel_id==control.channel_id,
+                YouTubePublishTask.status.in_(["queued","processing","completed"])))).all())
+            duplicate=any(int((task.metadata_json or {}).get("clip_index",0))==clip_index for task in existing_tasks)
+            if not duplicate and clip.get("storage_key"):
+                chosen=clip
+                break
+        if chosen is None:
+            slot.reason="All clips from the available source videos have already been queued or published"
+            processed.append({"slot":slot_time,"status":"skipped","reason":"no_unpublished_clip"})
+            continue
+        clip_index=int(chosen.get("clip_index",0))
+        title=str(chosen.get("hook") or result.get("hook") or (selected.metadata_json or {}).get("title") or "Entertainment highlight")[:100]
+        description=str(chosen.get("caption") or result.get("caption") or "")[:5000]
+        tags=[str(x).lstrip("#")[:30] for x in (chosen.get("hashtags") or result.get("hashtags") or [])[:30]]
         task=YouTubePublishTask(job_id=selected.id,channel_id=control.channel_id,status="queued",
-            metadata_json={"title":title,"description":description,"tags":tags,"privacy_status":"public",
-                "notify_subscribers":False,"autonomous":True,"scheduled_slot":slot_time,"scheduled_date":local_date,"timezone":control.timezone_name})
+            metadata_json={"clip_index":clip_index,"title":title,"description":description,"tags":tags,
+                "privacy_status":"public","notify_subscribers":False,"autonomous":True,
+                "scheduled_slot":slot_time,"scheduled_date":local_date,"timezone":control.timezone_name})
         session.add(task); await session.flush()
         slot.status="queued"; slot.job_id=selected.id; slot.publish_task_id=task.id
-        slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id)})
+        slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id),"clip_index":clip_index})
     await session.commit()
     recent_slots=list((await session.scalars(select(SyncralPublishSlot).where(
         SyncralPublishSlot.channel_id==control.channel_id,
@@ -506,9 +540,37 @@ async def follow_creator(creator_id:UUID,record:bool=True,session:AsyncSession=D
     if not creator: raise HTTPException(404,"Creator not found")
     if record and not ((creator.platform=="youtube" and creator.platform_creator_id.startswith("UC")) or (creator.platform=="twitch" and creator.platform_creator_id.isdigit() and settings.twitch_client_id and settings.twitch_client_secret)):
         raise HTTPException(400,"Automated monitoring requires a YouTube channel ID or configured Twitch app credentials")
+    if record:
+        # Exactly one source creator is active at a time; selecting another switches the feed.
+        others=list((await session.scalars(select(Creator).where(Creator.monitor_enabled.is_(True), Creator.id != creator.id))).all())
+        old_creator_ids=[other.id for other in others]
+        for other in others:
+            other.monitor_enabled=False
+        if old_creator_ids:
+            old_jobs=list((await session.scalars(select(VideoJob.id).where(VideoJob.creator_id.in_(old_creator_ids)))).all())
+            if old_jobs:
+                pending=list((await session.scalars(select(YouTubePublishTask).where(
+                    YouTubePublishTask.job_id.in_(old_jobs),YouTubePublishTask.status=="queued"))).all())
+                pending_ids=[task.id for task in pending if (task.metadata_json or {}).get("autonomous")]
+                for task in pending:
+                    if task.id in pending_ids:
+                        task.status="cancelled"
+                        task.failure_reason="Source creator changed before scheduled publishing"
+                if pending_ids:
+                    old_slots=list((await session.scalars(select(SyncralPublishSlot).where(
+                        SyncralPublishSlot.publish_task_id.in_(pending_ids)))).all())
+                    for old_slot in old_slots:
+                        await session.delete(old_slot)
     creator.monitor_enabled=record
     await session.commit()
-    return {"creator":creator_out(creator),"monitoring":creator.monitor_enabled}
+    immediate=None
+    if record and creator.platform=="youtube":
+        try:
+            immediate=await queue_latest_creator_upload(creator.id)
+        except Exception as exc:
+            immediate={"queued":False,"reason":"initial_queue_failed","detail":type(exc).__name__}
+    return {"creator":creator_out(creator),"monitoring":creator.monitor_enabled,
+        "selected":creator.monitor_enabled,"initial_video":immediate}
 
 @api.post("/jobs",status_code=status.HTTP_202_ACCEPTED)
 async def create_job(payload:JobCreate,session:AsyncSession=Depends(get_session)):
@@ -599,9 +661,7 @@ async def worker_ping(payload:WorkerHeartbeat,session:AsyncSession=Depends(get_s
 
 @worker.post("/claim")
 async def claim_job(payload:WorkerClaim,session:AsyncSession=Depends(get_session)):
-    control=await session.get(SyncralControl,"default")
-    if control is None or not control.activated or control.paused:
-        return None
+    # Media processing is independent of publishing autonomy and its schedule.
     now=datetime.now(timezone.utc)
     query=select(VideoJob).where((VideoJob.status==JobStatus.queued)|((VideoJob.status==JobStatus.processing)&(VideoJob.lease_expires_at<now))).order_by(VideoJob.created_at.asc()).with_for_update(skip_locked=True).limit(1)
     job=await session.scalar(query)

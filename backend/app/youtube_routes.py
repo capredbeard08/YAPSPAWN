@@ -270,11 +270,21 @@ async def claim_youtube_publish(payload: dict = Body(...), session: AsyncSession
     task.worker_id = str(payload.get("worker_id") or "worker")
     task.attempts += 1
     task.lease_expires_at = now + timedelta(hours=1)
-    media_url = create_playback_url(job.result_json["storage_key"], 3600)
+    metadata = task.metadata_json or {}
+    clips = (job.result_json or {}).get("clips") or []
+    clip_index = int(metadata.get("clip_index", 0))
+    clip = next((item for item in clips if int(item.get("clip_index", 0)) == clip_index), None) if clips else None
+    storage_key = clip.get("storage_key") if clip else (job.result_json or {}).get("storage_key")
+    if not storage_key:
+        task.status = "failed"
+        task.failure_reason = "Selected clip file is no longer available"
+        await session.commit()
+        return None
+    media_url = create_playback_url(storage_key, 3600)
     response = {
         "task_id": str(task.id), "worker_id": task.worker_id, "media_url": media_url,
         "encrypted_credentials": connection.encrypted_credentials,
-        "metadata": task.metadata_json or {},
+        "metadata": metadata,
     }
     await session.commit()
     return response
