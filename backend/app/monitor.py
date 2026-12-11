@@ -21,6 +21,35 @@ async def _autonomy_is_active():
         # Keep the loops dormant and retry on their next short poll.
         return False
 
+async def queue_latest_creator_upload(creator_id):
+    """Queue the latest upload immediately when an owner selects a creator."""
+    async with SessionLocal() as session:
+        creator = await session.get(Creator, creator_id)
+        if creator is None or not creator.monitor_enabled:
+            return {"queued": False, "reason": "creator_not_selected"}
+        if creator.platform != "youtube" or not creator.platform_creator_id.startswith("UC"):
+            return {"queued": False, "reason": "unsupported_platform"}
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+            response = await client.get("https://www.youtube.com/feeds/videos.xml", params={"channel_id": creator.platform_creator_id})
+            response.raise_for_status()
+        try:
+            root = ET.fromstring(response.text)
+        except ET.ParseError:
+            return {"queued": False, "reason": "invalid_channel_feed"}
+        for entry in root.findall(ATOM + "entry"):
+            video_id = entry.findtext(ATOM + "id", "").split(":")[-1]
+            url = entry.findtext(ATOM + "link") or ""
+            title = entry.findtext(ATOM + "title", "")
+            if not video_id or not url:
+                continue
+            existing = await session.scalar(select(VideoJob.id).where(VideoJob.source_platform == "youtube", VideoJob.source_video_id == video_id))
+            if existing:
+                return {"queued": False, "reason": "already_queued", "video_id": video_id}
+            job = VideoJob(creator_id=creator.id, source_platform="youtube", source_url=url, source_video_id=video_id, metadata_json={"title": title, "discovered_by": "creator-selection"})
+            session.add(job)
+            await session.commit()
+            return {"queued": True, "job_id": str(job.id), "video_id": video_id, "title": title}
+        return {"queued": False, "reason": "no_recent_upload"}
 async def import_rising_uploads():
     async with SessionLocal() as session:
         creators=list((await session.scalars(select(Creator).where(Creator.monitor_enabled.is_(True),Creator.platform=="youtube"))).all())
@@ -81,10 +110,13 @@ async def discovery_loop(stop):
 
 async def monitor_loop(stop):
     while not stop.is_set():
-        active=await _autonomy_is_active()
-        if settings.auto_monitor_rising and active:
-            try: await import_rising_uploads()
-            except Exception: pass
-        timeout=max(120,settings.rising_monitor_seconds) if active else 30
+        try:
+            async with SessionLocal() as session:
+                selected = await session.scalar(select(Creator.id).where(Creator.monitor_enabled.is_(True)).limit(1))
+            if settings.auto_monitor_rising and selected:
+                await import_rising_uploads()
+        except Exception:
+            pass
+        timeout=max(120,settings.rising_monitor_seconds)
         try: await asyncio.wait_for(stop.wait(),timeout=timeout)
         except asyncio.TimeoutError: pass
