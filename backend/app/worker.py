@@ -262,10 +262,13 @@ async def process_youtube_publish(api, task):
 async def run():
     if not API_URL:
         raise RuntimeError("YAPSPAWN_API_URL must be configured for the remote worker")
-    if not settings.app_token or not settings.worker_token:
-        raise RuntimeError("APP_TOKEN and WORKER_TOKEN must be configured for the remote worker")
+    if not settings.worker_token:
+        raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
 
-    headers = {"X-App-Token": settings.app_token, "X-Worker-Token": settings.worker_token}
+    # Worker routes authenticate exclusively with the dedicated worker token.
+    # Owner sessions protect user routes; the removed legacy app token is not
+    # required and must not be sent by background workers.
+    headers = {"X-Worker-Token": settings.worker_token}
     from urllib.parse import urlparse
     logger.info("Starting worker id=%s api_host=%s poll_seconds=%s", WORKER_ID, urlparse(API_URL).hostname, settings.worker_poll_seconds)
     loop = asyncio.get_running_loop()
