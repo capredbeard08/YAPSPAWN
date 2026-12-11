@@ -48,7 +48,9 @@ async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = 
     try:
         _signer().loads(state, max_age=600)
         flow = oauth_flow(state=state)
-        flow.fetch_token(code=code)
+        # Pin the token exchange to the exact redirect URI used by the
+        # authorization request. Google requires byte-for-byte URI matching.
+        flow.fetch_token(code=code, redirect_uri=settings.youtube_oauth_redirect_uri)
         credentials = flow.credentials
         identity = await __import__("asyncio").to_thread(channel_identity, credentials)
         encrypted = encrypt_credentials(credentials)
@@ -66,7 +68,13 @@ async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = 
     except YouTubeConfigurationError as exc:
         raise HTTPException(503, str(exc))
     except Exception as exc:
-        raise HTTPException(502, "YouTube authorization failed: " + type(exc).__name__)
+        # Surface Google's non-secret OAuth error code/description so a failed
+        # exchange can be diagnosed without logging authorization codes,
+        # access tokens, refresh tokens, client secrets, or full callback URLs.
+        error_code = getattr(exc, "error", None)
+        error_description = getattr(exc, "description", None)
+        safe_detail = str(error_description or error_code or type(exc).__name__)[:240]
+        raise HTTPException(502, "YouTube authorization failed: " + safe_detail)
 
 
 @protected.get("/youtube/connections")
