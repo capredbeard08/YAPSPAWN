@@ -412,15 +412,33 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
             processed.append({"slot":slot_time,"status":"skipped"})
             continue
         result=selected.result_json or {}
-        title=str(result.get("hook") or (selected.metadata_json or {}).get("title") or "Entertainment highlight")[:100]
-        description=str(result.get("caption") or "")[:5000]
-        tags=[str(x).lstrip("#")[:30] for x in (result.get("hashtags") or [])[:30]]
+        clips=result.get("clips") or [{"clip_index":0,"storage_key":result.get("storage_key"),
+            "hook":result.get("hook"),"caption":result.get("caption"),"hashtags":result.get("hashtags") or []}]
+        chosen=None
+        for clip in clips:
+            clip_index=int(clip.get("clip_index",0))
+            duplicate=await session.scalar(select(YouTubePublishTask.id).where(
+                YouTubePublishTask.job_id==selected.id,YouTubePublishTask.channel_id==control.channel_id,
+                YouTubePublishTask.status.in_(["queued","processing","completed"]),
+                YouTubePublishTask.metadata_json["clip_index"].as_integer()==clip_index))
+            if not duplicate and clip.get("storage_key"):
+                chosen=clip
+                break
+        if chosen is None:
+            slot.reason="All clips from the available source videos have already been queued or published"
+            processed.append({"slot":slot_time,"status":"skipped","reason":"no_unpublished_clip"})
+            continue
+        clip_index=int(chosen.get("clip_index",0))
+        title=str(chosen.get("hook") or result.get("hook") or (selected.metadata_json or {}).get("title") or "Entertainment highlight")[:100]
+        description=str(chosen.get("caption") or result.get("caption") or "")[:5000]
+        tags=[str(x).lstrip("#")[:30] for x in (chosen.get("hashtags") or result.get("hashtags") or [])[:30]]
         task=YouTubePublishTask(job_id=selected.id,channel_id=control.channel_id,status="queued",
-            metadata_json={"title":title,"description":description,"tags":tags,"privacy_status":"public",
-                "notify_subscribers":False,"autonomous":True,"scheduled_slot":slot_time,"scheduled_date":local_date,"timezone":control.timezone_name})
+            metadata_json={"clip_index":clip_index,"title":title,"description":description,"tags":tags,
+                "privacy_status":"public","notify_subscribers":False,"autonomous":True,
+                "scheduled_slot":slot_time,"scheduled_date":local_date,"timezone":control.timezone_name})
         session.add(task); await session.flush()
         slot.status="queued"; slot.job_id=selected.id; slot.publish_task_id=task.id
-        slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id)})
+        slot.reason=None; queued+=1; processed.append({"slot":slot_time,"status":"queued","job_id":str(selected.id),"clip_index":clip_index})
     await session.commit()
     recent_slots=list((await session.scalars(select(SyncralPublishSlot).where(
         SyncralPublishSlot.channel_id==control.channel_id,
