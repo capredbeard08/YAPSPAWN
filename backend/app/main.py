@@ -401,12 +401,21 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         for candidate in candidates:
             if not (candidate.result_json or {}).get("storage_key"):
                 continue
-            already=await session.scalar(select(YouTubePublishTask.id).where(
-                YouTubePublishTask.job_id==candidate.id,YouTubePublishTask.channel_id==control.channel_id,
-                YouTubePublishTask.status.in_(["queued","processing","completed"])))
-            if already:
-                continue
-            selected=candidate; break
+            result=candidate.result_json or {}
+            clips=result.get("clips") or [{"clip_index":0,"storage_key":result.get("storage_key")}]
+            available=False
+            for clip in clips:
+                clip_index=int(clip.get("clip_index",0))
+                duplicate=await session.scalar(select(YouTubePublishTask.id).where(
+                    YouTubePublishTask.job_id==candidate.id,YouTubePublishTask.channel_id==control.channel_id,
+                    YouTubePublishTask.status.in_(["queued","processing","completed"]),
+                    YouTubePublishTask.metadata_json["clip_index"].as_integer()==clip_index))
+                if not duplicate and clip.get("storage_key"):
+                    available=True
+                    break
+            if available:
+                selected=candidate
+                break
         if selected is None:
             slot.reason="No completed, unpublished clip was ready at this publishing slot"
             processed.append({"slot":slot_time,"status":"skipped"})
