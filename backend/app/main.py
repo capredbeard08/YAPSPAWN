@@ -25,7 +25,7 @@ from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
 from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask, GoogleLoginCode, OwnerSession
-from app.monitor import expand_creator_pool, import_rising_uploads
+from app.monitor import expand_creator_pool, import_rising_uploads, queue_latest_creator_upload
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
 from app.youtube_routes import protected as youtube_api, public as youtube_public, worker as youtube_worker
@@ -506,9 +506,21 @@ async def follow_creator(creator_id:UUID,record:bool=True,session:AsyncSession=D
     if not creator: raise HTTPException(404,"Creator not found")
     if record and not ((creator.platform=="youtube" and creator.platform_creator_id.startswith("UC")) or (creator.platform=="twitch" and creator.platform_creator_id.isdigit() and settings.twitch_client_id and settings.twitch_client_secret)):
         raise HTTPException(400,"Automated monitoring requires a YouTube channel ID or configured Twitch app credentials")
+    if record:
+        # Exactly one source creator is active at a time; selecting another switches the feed.
+        others=list((await session.scalars(select(Creator).where(Creator.monitor_enabled.is_(True), Creator.id != creator.id))).all())
+        for other in others:
+            other.monitor_enabled=False
     creator.monitor_enabled=record
     await session.commit()
-    return {"creator":creator_out(creator),"monitoring":creator.monitor_enabled}
+    immediate=None
+    if record and creator.platform=="youtube":
+        try:
+            immediate=await queue_latest_creator_upload(creator.id)
+        except Exception as exc:
+            immediate={"queued":False,"reason":"initial_queue_failed","detail":type(exc).__name__}
+    return {"creator":creator_out(creator),"monitoring":creator.monitor_enabled,
+        "selected":creator.monitor_enabled,"initial_video":immediate}
 
 @api.post("/jobs",status_code=status.HTTP_202_ACCEPTED)
 async def create_job(payload:JobCreate,session:AsyncSession=Depends(get_session)):
