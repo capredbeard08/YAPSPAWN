@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'clip_review.dart';
 import 'studio_pages.dart';
+import 'app_events.dart';
 
 const apiBase = String.fromEnvironment(
   'SYNCRAL_API_BASE_URL',
