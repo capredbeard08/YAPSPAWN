@@ -74,7 +74,13 @@ async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = 
 main{max-width:420px;background:#1b1e24;padding:28px;border-radius:18px}a{display:inline-block;margin-top:16px;padding:12px 18px;border-radius:10px;background:#c7ff45;color:#101216;text-decoration:none;font-weight:700}</style>
 <main><h1>YouTube connected</h1><p>Your YouTube channel is now linked to Syncral.</p>
 <p>Return to the Syncral app to refresh your connection status.</p>
-<a href="syncral://auth?youtube_connected=1">Return to Syncral</a></main></html>""",
+<a href="syncral://auth?youtube_connected=1">Return to Syncral</a>
+<script>
+  // Attempt to return to the installed app automatically; keep the visible
+  // link as a fallback for browsers that block automatic custom-scheme opens.
+  setTimeout(function(){ window.location.href = "syncral://auth?youtube_connected=1"; }, 500);
+</script>
+</main></html>""",
             status_code=200,
         )
     except (BadSignature, SignatureExpired):
