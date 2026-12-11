@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -65,7 +66,17 @@ async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = 
             row.channel_title = identity["channel_title"]
             row.encrypted_credentials = encrypted
         await session.commit()
-        return {"connected": True, **identity, "message": "YouTube channel connected. Return to Syncral."}
+        return HTMLResponse(
+            """<!doctype html>
+<html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YouTube connected · Syncral</title>
+<style>body{font:16px system-ui;background:#101216;color:#f5f5f5;display:grid;min-height:90vh;place-items:center;margin:0;padding:24px}
+main{max-width:420px;background:#1b1e24;padding:28px;border-radius:18px}a{display:inline-block;margin-top:16px;padding:12px 18px;border-radius:10px;background:#c7ff45;color:#101216;text-decoration:none;font-weight:700}</style>
+<main><h1>YouTube connected</h1><p>Your YouTube channel is now linked to Syncral.</p>
+<p>Return to the Syncral app to refresh your connection status.</p>
+<a href="syncral://auth?youtube_connected=1">Return to Syncral</a></main></html>""",
+            status_code=200,
+        )
     except (BadSignature, SignatureExpired):
         raise HTTPException(400, "YouTube authorization state is invalid or expired")
     except YouTubeConfigurationError as exc:
