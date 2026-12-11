@@ -214,6 +214,32 @@ class _AppGateState extends State<AppGate> {
 
   Future<void> _handleAuthLink(Uri link) async {
     if (link.scheme != 'syncral' || link.host != 'auth') return;
+    // YouTube OAuth completes in the system browser. Its callback returns
+    // to this deep link so the dashboard can reload its connection status.
+    if (link.queryParameters['youtube_connected'] == '1') {
+      final saved = await storage.read(key: 'app_session');
+      if (saved != null && saved.isNotEmpty) await _connected(saved);
+      return;
+    }
+    final authError = link.queryParameters['error'];
+    if (authError != null && authError.isNotEmpty) {
+      if (!mounted) return;
+      final messages = <String, String>{
+        'google_signin_cancelled': 'Google sign-in was cancelled.',
+        'signin_state_expired': 'This sign-in attempt expired. Please try again.',
+        'missing_authorization_code': 'Google did not return a sign-in code. Please try again.',
+        'signin_not_configured': 'Google sign-in is not configured on the server.',
+        'google_token_exchange_failed': 'Google could not complete sign-in. Please try again.',
+        'google_identity_missing': 'Google did not return your identity. Please try again.',
+        'google_identity_invalid': 'Google identity verification failed. Please try again.',
+        'google_account_not_authorised': 'This Google account is not authorised for Syncral.',
+        'signin_state_invalid': 'This sign-in attempt is invalid. Please try again.',
+      };
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(messages[authError] ?? 'Google sign-in failed: $authError')),
+      );
+      return;
+    }
     final code = link.queryParameters['code'];
     if (code == null || code.isEmpty) return;
     try {
