@@ -8,6 +8,9 @@ const studioPurple = Color(0xFF8B35FF);
 const studioPanel = Color(0xFF17191F);
 const studioMuted = Color(0xFF9A9DA8);
 
+/// Emitted when the YouTube OAuth callback returns control to the app.
+final ValueNotifier<int> youtubeConnectionEvents = ValueNotifier<int>(0);
+
 class AnalyticsPage extends StatefulWidget {
   const AnalyticsPage({required this.jobs, required this.creators, super.key});
   final List<dynamic> jobs;
@@ -223,7 +226,13 @@ class _AutonomyPageState extends State<AutonomyPage> {
   }
 
   @override
-  void initState(){super.initState();refresh();}
+  void initState(){
+    super.initState();
+    youtubeConnectionEvents.addListener(_onYoutubeConnection);
+    refresh();
+  }
+
+  void _onYoutubeConnection() => refresh();
 
   Future<void> refresh() async {
     setState(()=>loading=true);
@@ -248,6 +257,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
       final data=await request('/v1/youtube/connect');
       final uri=Uri.parse(data['authorization_url'].toString());
       if(!await launchUrl(uri,mode:LaunchMode.externalApplication)) throw Exception('Could not open Google authorisation');
+      if(mounted)setState(()=>error='Complete Google authorisation in your browser. Syncral will reopen and refresh when you finish.');
     } catch(e){if(mounted)setState(()=>error=e.toString());}
   }
 
@@ -288,7 +298,11 @@ class _AutonomyPageState extends State<AutonomyPage> {
   }
 
   @override
-  void dispose() {timeController.dispose();super.dispose();}
+  void dispose() {
+    youtubeConnectionEvents.removeListener(_onYoutubeConnection);
+    timeController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
