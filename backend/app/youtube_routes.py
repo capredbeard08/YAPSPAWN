@@ -1,5 +1,6 @@
 """First-party YouTube OAuth and durable publishing queue."""
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
@@ -21,6 +22,7 @@ from app.adapters.youtube_publish import YouTubeConfigurationError, channel_iden
 protected = APIRouter(prefix="/v1", dependencies=[Depends(require_app_token)])
 public = APIRouter()
 worker = APIRouter(prefix="/v1/worker", dependencies=[Depends(require_worker_token)])
+logger = logging.getLogger(__name__)
 
 
 def _signer():
@@ -108,14 +110,12 @@ main{max-width:420px;background:#1b1e24;padding:28px;border-radius:18px}a{displa
         raise HTTPException(400, "YouTube authorization state is invalid or expired")
     except YouTubeConfigurationError as exc:
         raise HTTPException(503, str(exc))
-    except Exception as exc:
-        # Surface Google's non-secret OAuth error code/description so a failed
-        # exchange can be diagnosed without logging authorization codes,
-        # access tokens, refresh tokens, client secrets, or full callback URLs.
-        error_code = getattr(exc, "error", None)
-        error_description = getattr(exc, "description", None)
-        safe_detail = str(error_description or error_code or type(exc).__name__)[:240]
-        raise HTTPException(502, "YouTube authorization failed: " + safe_detail)
+    except Exception:
+        # Keep sensitive OAuth values out of logs and responses. The traceback
+        # identifies the failing operation and source line without logging
+        # callback query parameters, authorization codes, or token contents.
+        logger.exception("Unexpected error during YouTube OAuth callback")
+        raise HTTPException(502, "YouTube authorization failed. Check server logs for the callback error.")
 
 
 @protected.get("/youtube/connections")
