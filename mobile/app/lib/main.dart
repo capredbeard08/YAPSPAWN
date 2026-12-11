@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import 'package:app_links/app_links.dart';
-import 'package:crypto/crypto.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:google_sign_in/google_sign_in.dart';
 import 'clip_review.dart';
 import 'studio_pages.dart';
 
@@ -206,61 +204,18 @@ class _AppGateState extends State<AppGate> {
 
   Future<void> _initialize() async {
     await _load();
-    if (!mounted) return;
-    _linkSubscription = _appLinks.uriLinkStream.listen(_handleAuthLink);
+    _linkSubscription = _appLinks.uriLinkStream.listen(_handleAppLink);
     final initialLink = await _appLinks.getInitialLink();
-    if (initialLink != null) _handleAuthLink(initialLink);
+    if (initialLink != null) _handleAppLink(initialLink);
   }
 
-  Future<void> _handleAuthLink(Uri link) async {
+  void _handleAppLink(Uri link) {
     if (link.scheme != 'syncral' || link.host != 'auth') return;
-    // YouTube OAuth completes in the system browser. Its callback returns
-    // to this deep link so the dashboard can reload its connection status.
     if (link.queryParameters['youtube_connected'] == '1') {
-      final saved = await storage.read(key: 'app_session');
-      if (saved != null && saved.isNotEmpty) await _connected(saved);
-      return;
-    }
-    final authError = link.queryParameters['error'];
-    if (authError != null && authError.isNotEmpty) {
-      if (!mounted) return;
-      final messages = <String, String>{
-        'google_signin_cancelled': 'Google sign-in was cancelled.',
-        'signin_state_expired': 'This sign-in attempt expired. Please try again.',
-        'missing_authorization_code': 'Google did not return a sign-in code. Please try again.',
-        'signin_not_configured': 'Google sign-in is not configured on the server.',
-        'google_token_exchange_failed': 'Google could not complete sign-in. Please try again.',
-        'google_identity_missing': 'Google did not return your identity. Please try again.',
-        'google_identity_invalid': 'Google identity verification failed. Please try again.',
-        'google_account_not_authorised': 'This Google account is not authorised for Syncral.',
-        'signin_state_invalid': 'This sign-in attempt is invalid. Please try again.',
-      };
+      youtubeConnectionEvents.value++;
+    } else if (link.queryParameters['error'] != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(messages[authError] ?? 'Google sign-in failed: $authError')),
-      );
-      return;
-    }
-    final code = link.queryParameters['code'];
-    if (code == null || code.isEmpty) return;
-    try {
-      final verifier = await storage.read(key: 'pkce_verifier');
-      if (verifier == null || verifier.isEmpty) throw Exception('Sign-in attempt expired. Please try again.');
-      final response = await http.post(
-        Uri.parse('$apiBase/auth/google/exchange'),
-        headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
-        body: jsonEncode({'code': code, 'code_verifier': verifier}),
-      );
-      final data = jsonDecode(response.body);
-      if (response.statusCode < 200 || response.statusCode >= 300 ||
-          data is! Map || data['access_token'] is! String) {
-        throw Exception(data is Map ? (data['detail'] ?? 'Google sign-in could not be completed.') : 'Google sign-in could not be completed.');
-      }
-      await storage.delete(key: 'pkce_verifier');
-      await _connected(data['access_token'] as String);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(content: Text('YouTube connection failed: ${link.queryParameters['error']}')),
       );
     }
   }
@@ -296,9 +251,11 @@ class _AppGateState extends State<AppGate> {
       }
     }
     await storage.delete(key: 'app_session');
+    try { await GoogleSignIn.instance.signOut(); } catch (_) {}
     if (!mounted) return;
     setState(() => token = null);
   }
+
 
   @override
   void dispose() {
@@ -328,6 +285,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   bool busy = false;
   String? error;
+  Future<void>? _googleInitialization;
 
   Future<void> connect() async {
     setState(() {
@@ -335,16 +293,54 @@ class _LoginPageState extends State<LoginPage> {
       error = null;
     });
     try {
-      final random = Random.secure();
-      final verifierBytes = List<int>.generate(32, (_) => random.nextInt(256));
-      final verifier = base64UrlEncode(verifierBytes).replaceAll('=', '');
-      final challenge = base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
-      await storage.write(key: 'pkce_verifier', value: verifier);
-      final uri = Uri.parse('$apiBase/auth/google/start').replace(queryParameters: {'code_challenge': challenge});
-      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!opened) throw Exception('Could not open Google sign-in.');
+      // The web OAuth client ID is public configuration. Fetch it at runtime
+      // so no client identifier or secret is baked into the APK.
+      final configResponse = await http.get(
+        Uri.parse('$apiBase/auth/google/config'),
+        headers: const {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 20));
+      if (configResponse.statusCode != 200) {
+        throw Exception('Syncral could not reach its sign-in service. Please try again.');
+      }
+      final config = jsonDecode(configResponse.body);
+      final serverClientId = config is Map ? config['server_client_id'] : null;
+      if (serverClientId is! String || !serverClientId.endsWith('.apps.googleusercontent.com')) {
+        throw Exception('Google sign-in is not configured on the server.');
+      }
+
+      final google = GoogleSignIn.instance;
+      _googleInitialization ??= google.initialize(serverClientId: serverClientId);
+      await _googleInitialization;
+      final account = await google.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw Exception('Google did not return a verified identity token. Please try again.');
+      }
+
+      final response = await http.post(
+        Uri.parse('$apiBase/auth/google/native-exchange'),
+        headers: const {'Accept': 'application/json', 'Content-Type': 'application/json'},
+        body: jsonEncode({'id_token': idToken}),
+      ).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300 ||
+          data is! Map || data['access_token'] is! String) {
+        throw Exception(data is Map
+            ? (data['detail'] ?? 'Google sign-in could not be completed.')
+            : 'Google sign-in could not be completed.');
+      }
+      widget.onConnected(data['access_token'] as String);
+    } on GoogleSignInException catch (e) {
+      if (mounted) {
+        final cancelled = e.code == GoogleSignInExceptionCode.canceled;
+        setState(() => error = cancelled
+            ? 'Sign-in was cancelled.'
+            : 'Google sign-in could not be completed (' + e.code.name + ').');
+      }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) {
+        setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -659,81 +655,170 @@ class _DashboardState extends State<Dashboard> {
       );
 
   Widget overviewPage() => ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
         children: [
           Row(
             children: [
               const Expanded(
-                child: Text('Your studio',
-                    style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Your studio', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900)),
+                    SizedBox(height: 4),
+                    Text('Your channels. Your timing. Your call.',
+                        style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
+                  ],
+                ),
               ),
-              IconButton(onPressed: refresh, icon: const Icon(Icons.refresh)),
+              IconButton(onPressed: refresh, icon: const Icon(Icons.refresh_rounded)),
             ],
           ),
           if (error != null) _errorCard(error!),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF292B33)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 42, height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFB8FF00).withOpacity(.12),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.cloud_done_rounded, color: Color(0xFFB8FF00)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('WORKSPACE STATUS',
+                        style: TextStyle(fontSize: 9, letterSpacing: 1.2, color: Color(0xFF9A9DA8), fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text(workerStatus['online'] == true ? 'Cloud worker online' : 'Cloud worker not detected',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    Text('${workerStatus['count'] ?? 0} worker instance(s) · Remote processing',
+                        style: const TextStyle(color: Color(0xFF9A9DA8), fontSize: 11)),
+                  ]),
+                ),
+                Icon(Icons.circle, size: 9,
+                    color: workerStatus['online'] == true ? const Color(0xFFB8FF00) : const Color(0xFFFF765E)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           GridView.count(
             crossAxisCount: 2,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 1.65,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 1.72,
             children: [
-              stat('Creators', '${overview['creators'] ?? '—'}', Icons.people_alt_outlined),
-              stat('Monitoring', '${overview['monitored_creators'] ?? '—'}', Icons.radar),
-              stat('Queued', '${overview['queued'] ?? '—'}', Icons.queue),
-              stat('Processing', '${overview['processing'] ?? '—'}', Icons.autorenew),
-              stat('Completed', '${overview['completed'] ?? '—'}', Icons.check_circle_outline),
-              stat('Failed', '${overview['failed'] ?? '—'}', Icons.error_outline),
+              stat('Creators tracked', '${overview['creators'] ?? '—'}', Icons.groups_rounded),
+              stat('Monitoring', '${overview['monitored_creators'] ?? '—'}', Icons.radar_rounded),
+              stat('Queued clips', '${overview['queued'] ?? '—'}', Icons.queue_rounded),
+              stat('Processing', '${overview['processing'] ?? '—'}', Icons.autorenew_rounded),
+              stat('Completed', '${overview['completed'] ?? '—'}', Icons.check_circle_outline_rounded),
+              stat('Failed', '${overview['failed'] ?? '—'}', Icons.error_outline_rounded),
             ],
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              leading: Icon(
-                workerStatus['online'] == true ? Icons.cloud_done : Icons.cloud_off,
-                color: workerStatus['online'] == true ? violet : Colors.black45,
-              ),
-              title: Text(workerStatus['online'] == true ? 'Cloud worker online' : 'Cloud worker not detected'),
-              subtitle: Text('${workerStatus['count'] ?? 0} worker instance(s) · Processing happens remotely'),
-            ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              const Expanded(child: Text('Discover beyond gaming',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900))),
+              TextButton(onPressed: () => setState(() => tab = 2),
+                  child: const Text('All creators')),
+            ],
           ),
+          const Text('Search YouTube creators across the categories you actually watch.',
+              style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
           const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Cloud service readiness',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  const SizedBox(height: 12),
-                  for (final entry in capabilities.entries)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: Row(
-                        children: [
-                          Icon(entry.value == true ? Icons.check_circle : Icons.circle_outlined,
-                              size: 17, color: entry.value == true ? violet : Colors.black38),
-                          const SizedBox(width: 9),
-                          Expanded(child: Text(entry.key.replaceAll('_', ' '))),
-                          Text(entry.value == true ? 'Configured' : 'Unavailable',
-                              style: const TextStyle(fontSize: 11, color: Colors.black54)),
-                        ],
-                      ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final category in const [
+                'Comedy', 'Podcasts', 'Reactions', 'Lifestyle',
+                'Sports', 'Music', 'Interviews', 'Gaming',
+                'Food', 'Pop culture', 'News & commentary', 'Education',
+              ])
+                ActionChip(
+                  label: Text(category),
+                  backgroundColor: const Color(0xFF17191F),
+                  side: const BorderSide(color: Color(0xFF292B33)),
+                  labelStyle: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                  onPressed: () => searchCreators('$category creators'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFF292B33)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Quick clip', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                const Text('Drop a video link into your processing queue.',
+                    style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: showQueueDialog,
+                    icon: const Icon(Icons.add_link_rounded),
+                    label: const Text('Queue a video'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFB8FF00),
+                      foregroundColor: const Color(0xFF08090B),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Configuration indicators are not live provider tests. Video processing runs on the cloud worker.',
-                    style: TextStyle(fontSize: 11, color: Colors.black54),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: showQueueDialog,
-            icon: const Icon(Icons.add_link),
-            label: const Text('Queue a video'),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: const Color(0xFF17191F),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF292B33)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Service readiness', style: TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 10),
+                for (final entry in capabilities.entries)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(children: [
+                      Icon(entry.value == true ? Icons.check_circle : Icons.radio_button_unchecked,
+                          size: 15, color: entry.value == true ? const Color(0xFFB8FF00) : const Color(0xFF777B86)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(entry.key.replaceAll('_', ' '),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFFCFD1D7)))),
+                      Text(entry.value == true ? 'Ready' : 'Not configured',
+                          style: const TextStyle(fontSize: 10, color: Color(0xFF9A9DA8))),
+                    ]),
+                  ),
+                const SizedBox(height: 5),
+                const Text('Configuration indicators are not live provider tests.',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF777B86))),
+              ],
+            ),
           ),
         ],
       );
@@ -923,7 +1008,7 @@ class _CreatorSearchState extends State<CreatorSearch> {
             child: TextField(
               controller: controller,
               decoration: const InputDecoration(
-                hintText: 'Discover creators',
+                hintText: 'Search comedy, podcasts, sports, music…',
                 prefixIcon: Icon(Icons.search),
                 isDense: true,
               ),
