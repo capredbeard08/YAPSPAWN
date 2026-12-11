@@ -2,7 +2,7 @@ name: Syncral checks
 
 on:
   pull_request:
-    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth]
   push:
     branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
 

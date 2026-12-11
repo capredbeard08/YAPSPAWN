@@ -7,7 +7,9 @@ void main() {
   testWidgets('Syncral login screen renders', (tester) async {
     await tester.pumpWidget(MaterialApp(home: LoginPage(onConnected: (_) {})));
     expect(find.text('Syncral'), findsOneWidget);
-    expect(find.text('Connect securely'), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.textContaining('authorised Google account'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
   });
 
   testWidgets('analytics displays real operational metrics without inventing audience data', (tester) async {

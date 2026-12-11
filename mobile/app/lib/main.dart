@@ -1,4 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'package:app_links/app_links.dart';
+import 'package:crypto/crypto.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -156,7 +161,7 @@ class Api {
     final uri = Uri.parse('$apiBase$path');
     final headers = <String, String>{
       'Accept': 'application/json',
-      'X-App-Token': token,
+      'Authorization': 'Bearer $token',
     };
     if (body != null) headers['Content-Type'] = 'application/json';
     late http.Response response;
@@ -190,15 +195,81 @@ class AppGate extends StatefulWidget {
 class _AppGateState extends State<AppGate> {
   String? token;
   bool loading = true;
+  final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSubscription;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    await _load();
+    if (!mounted) return;
+    _linkSubscription = _appLinks.uriLinkStream.listen(_handleAuthLink);
+    final initialLink = await _appLinks.getInitialLink();
+    if (initialLink != null) _handleAuthLink(initialLink);
+  }
+
+  Future<void> _handleAuthLink(Uri link) async {
+    if (link.scheme != 'syncral' || link.host != 'auth') return;
+    // YouTube OAuth completes in the system browser. Its callback returns
+    // to this deep link so the dashboard can reload its connection status.
+    if (link.queryParameters['youtube_connected'] == '1') {
+      final saved = await storage.read(key: 'app_session');
+      if (saved != null && saved.isNotEmpty) await _connected(saved);
+      return;
+    }
+    final authError = link.queryParameters['error'];
+    if (authError != null && authError.isNotEmpty) {
+      if (!mounted) return;
+      final messages = <String, String>{
+        'google_signin_cancelled': 'Google sign-in was cancelled.',
+        'signin_state_expired': 'This sign-in attempt expired. Please try again.',
+        'missing_authorization_code': 'Google did not return a sign-in code. Please try again.',
+        'signin_not_configured': 'Google sign-in is not configured on the server.',
+        'google_token_exchange_failed': 'Google could not complete sign-in. Please try again.',
+        'google_identity_missing': 'Google did not return your identity. Please try again.',
+        'google_identity_invalid': 'Google identity verification failed. Please try again.',
+        'google_account_not_authorised': 'This Google account is not authorised for Syncral.',
+        'signin_state_invalid': 'This sign-in attempt is invalid. Please try again.',
+      };
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(messages[authError] ?? 'Google sign-in failed: $authError')),
+      );
+      return;
+    }
+    final code = link.queryParameters['code'];
+    if (code == null || code.isEmpty) return;
+    try {
+      final verifier = await storage.read(key: 'pkce_verifier');
+      if (verifier == null || verifier.isEmpty) throw Exception('Sign-in attempt expired. Please try again.');
+      final response = await http.post(
+        Uri.parse('$apiBase/auth/google/exchange'),
+        headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+        body: jsonEncode({'code': code, 'code_verifier': verifier}),
+      );
+      final data = jsonDecode(response.body);
+      if (response.statusCode < 200 || response.statusCode >= 300 ||
+          data is! Map || data['access_token'] is! String) {
+        throw Exception(data is Map ? (data['detail'] ?? 'Google sign-in could not be completed.') : 'Google sign-in could not be completed.');
+      }
+      await storage.delete(key: 'pkce_verifier');
+      await _connected(data['access_token'] as String);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
   }
 
   Future<void> _load() async {
-    final saved = await storage.read(key: 'app_token');
+    // Remove the old manually-entered app token; new sessions use a signed
+    // Google owner session and are stored separately.
+    await storage.delete(key: 'app_token');
+    final saved = await storage.read(key: 'app_session');
     if (!mounted) return;
     setState(() {
       token = saved;
@@ -207,15 +278,32 @@ class _AppGateState extends State<AppGate> {
   }
 
   Future<void> _connected(String value) async {
-    await storage.write(key: 'app_token', value: value);
+    await storage.write(key: 'app_session', value: value);
     if (!mounted) return;
     setState(() => token = value);
   }
 
   Future<void> _logout() async {
-    await storage.delete(key: 'app_token');
+    final current = token;
+    if (current != null && current.isNotEmpty) {
+      try {
+        await http.post(
+          Uri.parse('$apiBase/v1/auth/logout'),
+          headers: {'Authorization': 'Bearer $current', 'Accept': 'application/json'},
+        );
+      } catch (_) {
+        // Local logout must still complete if the server is unreachable.
+      }
+    }
+    await storage.delete(key: 'app_session');
     if (!mounted) return;
     setState(() => token = null);
+  }
+
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
   }
 
   @override
@@ -238,25 +326,25 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final controller = TextEditingController();
   bool busy = false;
   String? error;
 
   Future<void> connect() async {
-    final value = controller.text.trim();
-    if (value.isEmpty) {
-      setState(() => error = 'Enter your app token.');
-      return;
-    }
     setState(() {
       busy = true;
       error = null;
     });
     try {
-      await Api(value).request('/v1/overview');
-      widget.onConnected(value);
+      final random = Random.secure();
+      final verifierBytes = List<int>.generate(32, (_) => random.nextInt(256));
+      final verifier = base64UrlEncode(verifierBytes).replaceAll('=', '');
+      final challenge = base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes).replaceAll('=', '');
+      await storage.write(key: 'pkce_verifier', value: verifier);
+      final uri = Uri.parse('$apiBase/auth/google/start').replace(queryParameters: {'code_challenge': challenge});
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) throw Exception('Could not open Google sign-in.');
     } catch (e) {
-      setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -298,14 +386,9 @@ class _LoginPageState extends State<LoginPage> {
                       style: TextStyle(color: Colors.black54, height: 1.5),
                     ),
                     const SizedBox(height: 25),
-                    TextField(
-                      controller: controller,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Private app token',
-                        prefixIcon: Icon(Icons.key_rounded),
-                      ),
-                      onSubmitted: (_) => connect(),
+                    const Text(
+                      'Sign in with your authorised Google account. Your session stays securely on this device.',
+                      style: TextStyle(color: Colors.white70, height: 1.5),
                     ),
                     if (error != null) ...[
                       const SizedBox(height: 10),
@@ -323,13 +406,11 @@ class _LoginPageState extends State<LoginPage> {
                                   height: 18,
                                   width: 18,
                                   child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Text('Connect securely'),
+                              : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.login), SizedBox(width: 9), Text('Continue with Google')]),
                         ),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Text('Server: $apiBase',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF9A9DA8))),
                   ],
                 ),
               ),

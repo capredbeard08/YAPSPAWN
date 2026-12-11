@@ -1,13 +1,21 @@
 from contextlib import asynccontextmanager
+import asyncio
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+import base64
+import hashlib
+import secrets
 from zoneinfo import ZoneInfo
-from urllib.parse import urlparse
-from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, status
-from fastapi.responses import FileResponse
+from urllib.parse import urlparse, urlencode
+from fastapi import APIRouter, Body, Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
+import httpx
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import id_token as google_id_token
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.adapters.discovery import search_creators
 from app.adapters.acquisition import AcquisitionError, YtDlpAdapter
@@ -16,7 +24,7 @@ from app.storage import create_playback_url
 from app.config import settings
 from app.db import engine, get_session
 from app.intelligence import creator_score, package_clip
-from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask
+from app.models import Base, Creator, JobStatus, VideoJob, WorkerPresence, SyncralControl, SyncralPublishSlot, YouTubeConnection, YouTubePublishTask, GoogleLoginCode, OwnerSession
 from app.monitor import expand_creator_pool, import_rising_uploads
 from app.schemas import CreatorCreate, DiscoveryCandidate, JobCreate, WorkerClaim, WorkerComplete, WorkerFail, WorkerHeartbeat
 from app.security import require_app_token, require_worker_token
@@ -68,6 +76,202 @@ def job_out(j):
         "status":j.status.value,"attempts":j.attempts,"failure_reason":j.failure_reason,
         "output_url":j.output_url,"metadata_json":j.metadata_json or {},"result_json":j.result_json or {},
         "created_at":j.created_at.isoformat()}
+
+
+# Google owner sign-in. The mobile app opens /auth/google/start in the system
+# browser; Google returns here, then a one-time app session is handed back by
+# the Syncral deep link. No app token is embedded in the APK.
+def _google_state_serializer():
+    secret = settings.youtube_oauth_state_secret
+    if not secret:
+        raise HTTPException(503, "Google sign-in is not configured")
+    return URLSafeTimedSerializer(secret, salt="syncral-google-oauth-state")
+
+
+
+@app.get("/auth/google/config")
+async def google_signin_config():
+    # Public OAuth client ID required by the native Google Credential Manager flow.
+    if not settings.youtube_oauth_client_id or not settings.syncral_owner_email:
+        raise HTTPException(503, "Google sign-in is not configured")
+    return {"server_client_id": settings.youtube_oauth_client_id}
+
+
+@app.post("/auth/google/native-exchange")
+async def google_native_signin_exchange(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    id_token = str(payload.get("id_token") or "").strip()
+    if not id_token or len(id_token) > 8192:
+        raise HTTPException(400, "A valid Google identity token is required")
+    if not (settings.youtube_oauth_client_id and settings.syncral_owner_email):
+        raise HTTPException(503, "Google sign-in is not configured")
+
+    # Verify signature, issuer, expiry and audience with Google's official
+    # auth library before trusting any identity claims.
+    try:
+        identity = await asyncio.to_thread(
+            google_id_token.verify_oauth2_token,
+            id_token,
+            GoogleAuthRequest(),
+            settings.youtube_oauth_client_id,
+        )
+    except Exception:
+        raise HTTPException(401, "Google identity token is invalid or expired")
+    email = str(identity.get("email") or "").lower()
+    if (email != settings.syncral_owner_email.lower()
+            or identity.get("email_verified") not in (True, "true")):
+        raise HTTPException(403, "This Google account is not authorised for this Syncral workspace")
+
+    now = datetime.now(timezone.utc)
+    bearer = secrets.token_urlsafe(48)
+    session.add(OwnerSession(
+        token_hash=hashlib.sha256(bearer.encode()).hexdigest(),
+        owner_email=email,
+        expires_at=now + timedelta(days=30),
+    ))
+    await session.commit()
+    return {"access_token": bearer, "token_type": "Bearer", "expires_in": 2592000}
+
+
+@app.get("/auth/google/start")
+async def google_signin_start(code_challenge: str = "", client: str = "mobile"):
+    if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
+            and settings.google_signin_redirect_uri and settings.syncral_owner_email
+            and settings.youtube_oauth_state_secret):
+        raise HTTPException(503, "Google sign-in configuration is incomplete")
+    if len(code_challenge) != 43 or not all(ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in code_challenge):
+        raise HTTPException(400, "A valid PKCE challenge is required")
+    if client not in {"mobile", "web"}:
+        raise HTTPException(400, "Unsupported sign-in client")
+    state = _google_state_serializer().dumps({"purpose": "syncral-login", "code_challenge": code_challenge, "client": client})
+    params = {
+        "client_id": settings.youtube_oauth_client_id,
+        "redirect_uri": settings.google_signin_redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+        "access_type": "online",
+    }
+    return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params))
+
+
+@app.get("/auth/google/callback")
+async def google_signin_callback(code: str = "", state: str = "", error: str = "", session: AsyncSession = Depends(get_session)):
+    if error:
+        if state:
+            try:
+                claims = _google_state_serializer().loads(state, max_age=600)
+                if claims.get("client") == "web":
+                    return RedirectResponse("/?auth_error=google_signin_cancelled")
+            except (BadSignature, SignatureExpired):
+                pass
+        return RedirectResponse("syncral://auth?error=google_signin_cancelled")
+    try:
+        state_claims = _google_state_serializer().loads(state, max_age=600)
+        if state_claims.get("purpose") != "syncral-login":
+            raise BadSignature("invalid purpose")
+    except (BadSignature, SignatureExpired):
+        return RedirectResponse("syncral://auth?error=signin_state_expired")
+    if not code:
+        if state_claims.get("client") == "web":
+            return RedirectResponse("/?auth_error=missing_authorization_code")
+        return RedirectResponse("syncral://auth?error=missing_authorization_code")
+    if not (settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
+            and settings.google_signin_redirect_uri and settings.syncral_owner_email):
+        return RedirectResponse("syncral://auth?error=signin_not_configured")
+    async with httpx.AsyncClient(timeout=20) as client:
+        token_response = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": settings.youtube_oauth_client_id,
+                "client_secret": settings.youtube_oauth_client_secret,
+                "redirect_uri": settings.google_signin_redirect_uri,
+                "grant_type": "authorization_code",
+            },
+            headers={"Accept": "application/json"},
+        )
+        if token_response.status_code != 200:
+            if state_claims.get("client") == "web":
+                return RedirectResponse("/?auth_error=google_token_exchange_failed")
+            return RedirectResponse("syncral://auth?error=google_token_exchange_failed")
+        token_data = token_response.json()
+        id_token = token_data.get("id_token")
+        if not id_token:
+            if state_claims.get("client") == "web":
+                return RedirectResponse("/?auth_error=google_identity_missing")
+            return RedirectResponse("syncral://auth?error=google_identity_missing")
+        identity_response = await client.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"id_token": id_token},
+        )
+        if identity_response.status_code != 200:
+            if state_claims.get("client") == "web":
+                return RedirectResponse("/?auth_error=google_identity_invalid")
+            return RedirectResponse("syncral://auth?error=google_identity_invalid")
+        identity = identity_response.json()
+    email = str(identity.get("email") or "").lower()
+    audience = identity.get("aud")
+    if (email != settings.syncral_owner_email.lower()
+            or identity.get("email_verified") not in (True, "true")
+            or audience != settings.youtube_oauth_client_id
+            or identity.get("iss") not in ("accounts.google.com", "https://accounts.google.com")):
+        if state_claims.get("client") == "web":
+            return RedirectResponse("/?auth_error=google_account_not_authorised")
+        return RedirectResponse("syncral://auth?error=google_account_not_authorised")
+    # The app receives only a short-lived, single-use code in the deep link.
+    # The actual bearer session is issued later over HTTPS POST.
+    login_code = secrets.token_urlsafe(32)
+    code_challenge = state_claims.get("code_challenge")
+    if not isinstance(code_challenge, str) or len(code_challenge) != 43:
+        return RedirectResponse("syncral://auth?error=signin_state_invalid")
+    session.add(GoogleLoginCode(
+        code_hash=hashlib.sha256(login_code.encode()).hexdigest(),
+        owner_email=email,
+        code_challenge=code_challenge,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+    ))
+    await session.commit()
+    if state_claims.get("client") == "web":
+        return RedirectResponse("/?" + urlencode({"code": login_code}))
+    return RedirectResponse("syncral://auth?" + urlencode({"code": login_code}))
+
+
+@app.post("/auth/google/exchange")
+async def google_signin_exchange(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
+    code = str(payload.get("code") or "").strip()
+    verifier = str(payload.get("code_verifier") or "").strip()
+    if not code or len(code) > 256 or not (43 <= len(verifier) <= 128):
+        raise HTTPException(400, "A valid sign-in code and PKCE verifier are required")
+    code_hash = hashlib.sha256(code.encode()).hexdigest()
+    login_code = await session.scalar(select(GoogleLoginCode).where(GoogleLoginCode.code_hash == code_hash).with_for_update())
+    now = datetime.now(timezone.utc)
+    if (login_code is None or login_code.consumed_at is not None
+            or login_code.expires_at <= now
+            or login_code.owner_email.lower() != settings.syncral_owner_email.lower()
+            or not secrets.compare_digest(login_code.code_challenge, base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("="))):
+        raise HTTPException(401, "Sign-in code is invalid or expired")
+    login_code.consumed_at = now
+    bearer = secrets.token_urlsafe(48)
+    session.add(OwnerSession(
+        token_hash=hashlib.sha256(bearer.encode()).hexdigest(),
+        owner_email=login_code.owner_email,
+        expires_at=now + timedelta(days=30),
+    ))
+    await session.commit()
+    return {"access_token": bearer, "token_type": "Bearer", "expires_in": 2592000}
+
+
+@api.post("/auth/logout")
+async def logout_owner_session(authorization: str | None = Header(default=None), session: AsyncSession = Depends(get_session)):
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+        owner_session = await session.get(OwnerSession, hashlib.sha256(bearer.encode()).hexdigest())
+        if owner_session is not None and owner_session.revoked_at is None:
+            owner_session.revoked_at = datetime.now(timezone.utc)
+            await session.commit()
+    return {"logged_out": True}
+
 
 @app.get("/health")
 async def health(): return {"status":"ok","service":"syncral"}

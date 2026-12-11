@@ -208,7 +208,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
   List<String> scheduleTimes = [];
   final TextEditingController timeController = TextEditingController();
 
-  Map<String, String> get headers => {'Accept':'application/json','X-App-Token':widget.token};
+  Map<String, String> get headers => {'Accept':'application/json','Authorization':'Bearer ${widget.token}'};
 
   Future<dynamic> request(String path, {Map<String,dynamic>? body}) async {
     final uri=Uri.parse('${widget.apiBase}$path');

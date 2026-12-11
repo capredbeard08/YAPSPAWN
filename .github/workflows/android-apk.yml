@@ -1,12 +1,12 @@
 name: Syncral Android APK
 on:
   push:
-    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
   pull_request:
-    branches: [main, feature/youtube-first-party-publishing]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
@@ -14,8 +14,7 @@ on:
     inputs:
       api_base_url:
         description: API base URL embedded in the APK
-        required: false
-        default: https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app
+        required: true
 concurrency:
   group: syncral-android-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -37,6 +36,36 @@ jobs:
           mkdir -p /tmp/syncral-android
           flutter create --platforms=android --org com.syncral --project-name syncral /tmp/syncral-android
           sed -i 's/android:label="syncral"/android:label="Syncral"/' /tmp/syncral-android/android/app/src/main/AndroidManifest.xml
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+          p = Path('/tmp/syncral-android/android/app/src/main/AndroidManifest.xml')
+          manifest = p.read_text()
+          pattern = re.compile(r'(<activity\b(?=[^>]*android:name="[^"]*MainActivity")[^>]*>)(.*?)(</activity>)', re.S)
+          match = pattern.search(manifest)
+          if not match:
+              raise SystemExit('MainActivity element not found in generated Android manifest')
+          activity_body = match.group(2)
+          if 'android:scheme="syncral"' not in activity_body:
+              intent_filter = '''
+                      <intent-filter>
+                          <action android:name="android.intent.action.VIEW" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.BROWSABLE" />
+                          <data android:scheme="syncral" android:host="auth" />
+                      </intent-filter>
+              '''
+              manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
+          p.write_text(manifest)
+          root = ET.parse(p).getroot()
+          android = '{http://schemas.android.com/apk/res/android}'
+          embedding = [node for node in root.iter('meta-data')
+                       if node.get(android + 'name') == 'flutterEmbedding'
+                       and node.get(android + 'value') == '2']
+          if not embedding:
+              raise SystemExit('Generated manifest is missing Flutter embedding v2 metadata')
+          PY
           cp mobile/app/pubspec.yaml /tmp/syncral-android/pubspec.yaml
           rm -rf /tmp/syncral-android/lib /tmp/syncral-android/test
           cp -R mobile/app/lib /tmp/syncral-android/lib
@@ -58,8 +87,20 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app' }}
-        run: flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || (github.ref_name == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || '' }}
+        run: |
+          if [ -z "$API_BASE_URL" ]; then
+            echo "A real API_BASE_URL is required. Refusing to build an APK with a placeholder backend."
+            exit 1
+          fi
+          case "$API_BASE_URL" in
+            https://*) ;;
+            *) echo "API_BASE_URL must use HTTPS."; exit 1 ;;
+          esac
+          case "$API_BASE_URL" in
+            *syncral.invalid*) echo "Placeholder API_BASE_URL is not allowed."; exit 1 ;;
+          esac
+          flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
