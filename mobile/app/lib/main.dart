@@ -19,6 +19,33 @@ const storage = FlutterSecureStorage();
 const violet = Color(0xFF7652D6);
 const orange = Color(0xFFB8FF00);
 
+Future<http.Response> _getWithWakeRetry(
+  Uri uri, {
+  Map<String, String>? headers,
+}) async {
+  http.Response? lastResponse;
+  for (var attempt = 0; attempt < 4; attempt++) {
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(Duration(seconds: attempt == 0 ? 8 : 18));
+      lastResponse = response;
+      if ((response.statusCode < 500 && response.statusCode != 429) || attempt == 3) {
+        return response;
+      }
+    } catch (_) {
+      // Render's free instance may be waking, or DNS may briefly fail.
+    }
+    if (attempt < 3) {
+      await Future<void>.delayed(Duration(seconds: 2 + attempt * 3));
+    }
+  }
+  if (lastResponse != null) return lastResponse;
+  throw Exception(
+    'Syncral is still waking up or temporarily unreachable. The app retried automatically; please try again shortly.',
+  );
+}
+
 void main() => runApp(const SyncralApp());
 
 
@@ -168,7 +195,7 @@ class Api {
         response = await http.post(uri, headers: headers, body: jsonEncode(body));
         break;
       default:
-        response = await http.get(uri, headers: headers);
+        response = await _getWithWakeRetry(uri, headers: headers);
     }
     dynamic data;
     try {
@@ -295,10 +322,10 @@ class _LoginPageState extends State<LoginPage> {
     try {
       // The web OAuth client ID is public configuration. Fetch it at runtime
       // so no client identifier or secret is baked into the APK.
-      final configResponse = await http.get(
+      final configResponse = await _getWithWakeRetry(
         Uri.parse('$apiBase/auth/google/config'),
         headers: const {'Accept': 'application/json'},
-      ).timeout(const Duration(seconds: 20));
+      );
       if (configResponse.statusCode != 200) {
         throw Exception('Syncral could not reach its sign-in service. Please try again.');
       }
