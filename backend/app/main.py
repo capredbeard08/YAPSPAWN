@@ -417,8 +417,11 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
                 selected=candidate
                 break
         if selected is None:
-            slot.reason="No completed, unpublished clip was ready at this publishing slot"
-            processed.append({"slot":slot_time,"status":"skipped"})
+            # Keep this schedule slot open until a clip finishes processing.
+            # The scheduler polls every 30 seconds and will retry the same slot.
+            await session.delete(slot)
+            await session.flush()
+            processed.append({"slot":slot_time,"status":"waiting_for_clips"})
             continue
         result=selected.result_json or {}
         clips=result.get("clips") or [{"clip_index":0,"storage_key":result.get("storage_key"),
