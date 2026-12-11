@@ -11,6 +11,35 @@ const studioMuted = Color(0xFF9A9DA8);
 /// Emitted when the YouTube OAuth callback returns control to the app.
 final ValueNotifier<int> youtubeConnectionEvents = ValueNotifier<int>(0);
 
+Future<http.Response> _getWithWakeRetry(
+  Uri uri, {
+  Map<String, String>? headers,
+}) async {
+  http.Response? lastResponse;
+  for (var attempt = 0; attempt < 4; attempt++) {
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(Duration(seconds: attempt == 0 ? 8 : 18));
+      lastResponse = response;
+      if ((response.statusCode < 500 && response.statusCode != 429) || attempt == 3) {
+        return response;
+      }
+    } catch (_) {
+      // Retry transient DNS failures and Render free-instance cold starts.
+    }
+    if (attempt < 3) {
+      await Future<void>.delayed(Duration(seconds: 2 + attempt * 3));
+    }
+  }
+  if (lastResponse != null) return lastResponse;
+  throw Exception(
+    'Syncral is still waking up or temporarily unreachable. The app retried automatically; please try again shortly.',
+  );
+}
+
+
+
 class AnalyticsPage extends StatefulWidget {
   const AnalyticsPage({required this.jobs, required this.creators, super.key});
   final List<dynamic> jobs;
@@ -216,7 +245,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
   Future<dynamic> request(String path, {Map<String,dynamic>? body}) async {
     final uri=Uri.parse('${widget.apiBase}$path');
     final response=body==null
-      ? await http.get(uri,headers:headers)
+      ? await _getWithWakeRetry(uri,headers:headers)
       : await http.post(uri,headers:{...headers,'Content-Type':'application/json'},body:jsonEncode(body));
     final data=response.body.isEmpty?{}:jsonDecode(response.body);
     if(response.statusCode<200||response.statusCode>=300) {
