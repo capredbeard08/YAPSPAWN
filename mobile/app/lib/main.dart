@@ -937,7 +937,12 @@ class _DashboardState extends State<Dashboard> {
               const Expanded(
                   child: Text('Content library',
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
-              IconButton(onPressed: showQueueDialog, icon: const Icon(Icons.add)),
+              TextButton.icon(
+                onPressed: showQueueDialog,
+                icon: const Icon(Icons.link_rounded, size: 18),
+                label: const Text('Add manually'),
+                tooltip: 'Optional: add a video link manually',
+              ),
             ],
           ),
           if (jobs.isEmpty)
