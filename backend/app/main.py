@@ -406,10 +406,10 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
             available=False
             for clip in clips:
                 clip_index=int(clip.get("clip_index",0))
-                duplicate=await session.scalar(select(YouTubePublishTask.id).where(
+                existing_tasks=list((await session.scalars(select(YouTubePublishTask).where(
                     YouTubePublishTask.job_id==candidate.id,YouTubePublishTask.channel_id==control.channel_id,
-                    YouTubePublishTask.status.in_(["queued","processing","completed"]),
-                    YouTubePublishTask.metadata_json["clip_index"].as_integer()==clip_index))
+                    YouTubePublishTask.status.in_(["queued","processing","completed"])))).all())
+                duplicate=any(int((task.metadata_json or {}).get("clip_index",0))==clip_index for task in existing_tasks)
                 if not duplicate and clip.get("storage_key"):
                     available=True
                     break
@@ -429,10 +429,10 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
         chosen=None
         for clip in clips:
             clip_index=int(clip.get("clip_index",0))
-            duplicate=await session.scalar(select(YouTubePublishTask.id).where(
+            existing_tasks=list((await session.scalars(select(YouTubePublishTask).where(
                 YouTubePublishTask.job_id==selected.id,YouTubePublishTask.channel_id==control.channel_id,
-                YouTubePublishTask.status.in_(["queued","processing","completed"]),
-                YouTubePublishTask.metadata_json["clip_index"].as_integer()==clip_index))
+                YouTubePublishTask.status.in_(["queued","processing","completed"])))).all())
+            duplicate=any(int((task.metadata_json or {}).get("clip_index",0))==clip_index for task in existing_tasks)
             if not duplicate and clip.get("storage_key"):
                 chosen=clip
                 break
