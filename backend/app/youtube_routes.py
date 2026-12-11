@@ -77,7 +77,7 @@ async def youtube_oauth_callback(
         flow = oauth_flow(state=oauth_state)
         # Pin the token exchange to the exact redirect URI used by the
         # authorization request. Google requires byte-for-byte URI matching.
-        flow.fetch_token(code=code, redirect_uri=settings.youtube_oauth_redirect_uri)
+        flow.fetch_token(code=code)
         credentials = flow.credentials
         identity = await __import__("asyncio").to_thread(channel_identity, credentials)
         encrypted = encrypt_credentials(credentials)
