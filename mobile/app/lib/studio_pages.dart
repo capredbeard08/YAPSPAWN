@@ -2,14 +2,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import 'app_events.dart';
 
 const studioLime = Color(0xFFB8FF00);
 const studioPurple = Color(0xFF8B35FF);
 const studioPanel = Color(0xFF17191F);
 const studioMuted = Color(0xFF9A9DA8);
-
-/// Emitted when the YouTube OAuth callback returns control to the app.
-final ValueNotifier<int> youtubeConnectionEvents = ValueNotifier<int>(0);
 
 Future<http.Response> _getWithWakeRetry(
   Uri uri, {
