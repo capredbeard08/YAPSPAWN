@@ -87,7 +87,7 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || (github.ref_name == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || '' }}
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || (github.ref_name == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || '' }}
         run: |
           if [ -z "$API_BASE_URL" ]; then
             echo "A real API_BASE_URL is required. Refusing to build an APK with a placeholder backend."
