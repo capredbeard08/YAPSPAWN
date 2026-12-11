@@ -256,8 +256,14 @@ class _AutonomyPageState extends State<AutonomyPage> {
     try {
       final data=await request('/v1/youtube/connect');
       final uri=Uri.parse(data['authorization_url'].toString());
-      if(!await launchUrl(uri,mode:LaunchMode.externalApplication)) throw Exception('Could not open Google authorisation');
-      if(mounted)setState(()=>error='Complete Google authorisation in your browser. Syncral will reopen and refresh when you finish.');
+      // Prefer an Android Custom Tab so the YouTube consent screen feels
+      // attached to Syncral while still using Google's supported browser OAuth.
+      var opened = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+      if (!opened) {
+        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      if (!opened) throw Exception('Could not open Google authorisation.');
+      if (mounted) setState(() => error = 'Complete Google authorisation. Syncral will return and refresh when you finish.');
     } catch(e){if(mounted)setState(()=>error=e.toString());}
   }
 
