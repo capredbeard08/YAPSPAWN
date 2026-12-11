@@ -16,7 +16,7 @@ on:
         description: API base URL embedded in the APK
         required: true
 concurrency:
-  group: syncral-android-${{ github.event.pull_request.number || github.ref }}
+  group: syncral-android-${{ github.event.pull_request.number || github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   build-apk:
