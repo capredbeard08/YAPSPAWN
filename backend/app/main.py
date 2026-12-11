@@ -539,8 +539,24 @@ async def follow_creator(creator_id:UUID,record:bool=True,session:AsyncSession=D
     if record:
         # Exactly one source creator is active at a time; selecting another switches the feed.
         others=list((await session.scalars(select(Creator).where(Creator.monitor_enabled.is_(True), Creator.id != creator.id))).all())
+        old_creator_ids=[other.id for other in others]
         for other in others:
             other.monitor_enabled=False
+        if old_creator_ids:
+            old_jobs=list((await session.scalars(select(VideoJob.id).where(VideoJob.creator_id.in_(old_creator_ids)))).all())
+            if old_jobs:
+                pending=list((await session.scalars(select(YouTubePublishTask).where(
+                    YouTubePublishTask.job_id.in_(old_jobs),YouTubePublishTask.status=="queued"))).all())
+                pending_ids=[task.id for task in pending if (task.metadata_json or {}).get("autonomous")]
+                for task in pending:
+                    if task.id in pending_ids:
+                        task.status="cancelled"
+                        task.failure_reason="Source creator changed before scheduled publishing"
+                if pending_ids:
+                    old_slots=list((await session.scalars(select(SyncralPublishSlot).where(
+                        SyncralPublishSlot.publish_task_id.in_(pending_ids)))).all())
+                    for old_slot in old_slots:
+                        await session.delete(old_slot)
     creator.monitor_enabled=record
     await session.commit()
     immediate=None
