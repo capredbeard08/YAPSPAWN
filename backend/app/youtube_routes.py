@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import get_session
-from app.models import Creator, JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask, SyncralControl, SyncralPublishSlot
+from app.models import JobStatus, VideoJob, YouTubeConnection, YouTubePublishTask, SyncralControl, SyncralPublishSlot
 from app.security import require_app_token, require_worker_token
 from app.storage import create_playback_url
 from app.adapters.youtube_publish import YouTubeConfigurationError, channel_identity, decrypt_credentials, encrypt_credentials, oauth_flow, video_status
@@ -86,31 +86,6 @@ async def youtube_oauth_callback(
         else:
             row.channel_title = identity["channel_title"]
             row.encrypted_credentials = encrypted
-        # Register the owner's connected channel as a monitored creator so its
-        # public uploads enter the existing RSS ingestion pipeline automatically.
-        creator = await session.scalar(select(Creator).where(
-            Creator.platform == "youtube",
-            Creator.platform_creator_id == identity["channel_id"],
-        ))
-        channel_url = "https://www.youtube.com/channel/" + identity["channel_id"]
-        if creator is None:
-            creator = Creator(
-                platform="youtube",
-                platform_creator_id=identity["channel_id"],
-                display_name=identity["channel_title"],
-                profile_url=channel_url,
-                channels={"youtube": channel_url},
-                metadata_json={"source": "connected-youtube-channel"},
-                status="active",
-                monitor_enabled=True,
-            )
-            session.add(creator)
-        else:
-            creator.display_name = identity["channel_title"]
-            creator.profile_url = channel_url
-            creator.channels = {"youtube": channel_url}
-            creator.monitor_enabled = True
-            creator.metadata_json = {**(creator.metadata_json or {}), "source": "connected-youtube-channel"}
         await session.commit()
         return HTMLResponse(
             """<!doctype html>
