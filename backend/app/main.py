@@ -370,6 +370,9 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
     if channel is None:
         control.paused=True; await session.commit()
         return {"active":False,"queued":0,"reason":"youtube_connection_missing"}
+    selected_creator=await session.scalar(select(Creator).where(Creator.monitor_enabled.is_(True)).limit(1))
+    if selected_creator is None:
+        return {"active":True,"queued":0,"reason":"no_source_creator_selected"}
     local_now=datetime.now(ZoneInfo(control.timezone_name or "Africa/Lagos"))
     local_date=local_now.date().isoformat()
     slots=control.schedule_slots or []
@@ -396,7 +399,8 @@ async def autonomy_tick(session:AsyncSession=Depends(get_session)):
             processed.append({"slot":slot_time,"status":"skipped","reason":"missed_window"})
             continue
         candidates=list((await session.scalars(select(VideoJob).where(
-            VideoJob.status==JobStatus.completed).order_by(VideoJob.created_at.desc()).limit(100))).all())
+            VideoJob.status==JobStatus.completed,VideoJob.creator_id==selected_creator.id)
+            .order_by(VideoJob.created_at.desc()).limit(100))).all())
         selected=None
         for candidate in candidates:
             if not (candidate.result_json or {}).get("storage_key"):
