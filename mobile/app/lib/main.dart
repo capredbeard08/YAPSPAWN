@@ -193,7 +193,9 @@ class Api {
     late http.Response response;
     switch (method) {
       case 'POST':
-        response = await http.post(uri, headers: headers, body: jsonEncode(body));
+        response = await http
+            .post(uri, headers: headers, body: body == null ? null : jsonEncode(body))
+            .timeout(const Duration(seconds: 120));
         break;
       default:
         response = await _getWithWakeRetry(uri, headers: headers);
@@ -456,6 +458,7 @@ class _DashboardState extends State<Dashboard> {
   late final Api api = Api(widget.token);
   int tab = 0;
   bool loading = false;
+  bool discovering = false;
   String? error;
   Map<String, dynamic> overview = {};
   Map<String, dynamic> capabilities = {};
@@ -541,19 +544,35 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> expandDiscoveryPool() async {
+    if (discovering) return;
+    setState(() => discovering = true);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      const SnackBar(
+        duration: Duration(minutes: 2),
+        content: Text('Scanning YouTube creator categories. This can take a little while…'),
+      ),
+    );
     try {
-      final result = await api.request('/v1/discovery/expand', method: 'POST');
+      final result = await api
+          .request('/v1/discovery/expand', method: 'POST')
+          .timeout(const Duration(seconds: 120));
       await refresh();
       if (!mounted) return;
       final added = result is Map ? result['added'] ?? 0 : 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Discovery checked the creator network and added $added new creators.')),
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Discovery finished. Added $added new creators.')),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Creator discovery could not run: ${e.toString().replaceFirst('Exception: ', '')}')),
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Creator discovery failed: ${e.toString().replaceFirst('Exception: ', '')}')),
       );
+    } finally {
+      if (mounted) setState(() => discovering = false);
     }
   }
 
@@ -895,9 +914,15 @@ class _DashboardState extends State<Dashboard> {
           SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: loading ? null : expandDiscoveryPool,
-              icon: const Icon(Icons.auto_awesome_rounded),
-              label: const Text('Expand creator discovery'),
+              onPressed: discovering ? null : expandDiscoveryPool,
+              icon: discovering
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome_rounded),
+              label: Text(discovering ? 'Scanning creator network…' : 'Expand creator discovery'),
             ),
           ),
           const SizedBox(height: 10),
