@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -191,10 +193,31 @@ class AppGate extends StatefulWidget {
 class _AppGateState extends State<AppGate> {
   String? token;
   bool loading = true;
+  final AppLinks _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSubscription;
+
   @override
   void initState() {
     super.initState();
-    _load();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    await _load();
+    _linkSubscription = _appLinks.uriLinkStream.listen(_handleAppLink);
+    final initialLink = await _appLinks.getInitialLink();
+    if (initialLink != null) _handleAppLink(initialLink);
+  }
+
+  void _handleAppLink(Uri link) {
+    if (link.scheme != 'syncral' || link.host != 'auth') return;
+    if (link.queryParameters['youtube_connected'] == '1') {
+      youtubeConnectionEvents.value++;
+    } else if (link.queryParameters['error'] != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('YouTube connection failed: ${link.queryParameters['error']}')),
+      );
+    }
   }
 
   Future<void> _load() async {
@@ -233,6 +256,12 @@ class _AppGateState extends State<AppGate> {
     setState(() => token = null);
   }
 
+
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
