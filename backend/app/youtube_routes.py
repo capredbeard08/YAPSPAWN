@@ -41,6 +41,7 @@ async def youtube_connect():
         raise HTTPException(503, str(exc))
 
 
+@public.get("/auth/youtube/callback")
 @public.get("/oauth/youtube/callback")
 @public.get("/v1/youtube/oauth/callback")
 async def youtube_oauth_callback(code: str, state: str, session: AsyncSession = Depends(get_session)):
