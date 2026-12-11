@@ -937,11 +937,13 @@ class _DashboardState extends State<Dashboard> {
               const Expanded(
                   child: Text('Content library',
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
-              TextButton.icon(
-                onPressed: showQueueDialog,
-                icon: const Icon(Icons.link_rounded, size: 18),
-                label: const Text('Add manually'),
-                tooltip: 'Optional: add a video link manually',
+              Tooltip(
+                message: 'Optional: add a video link manually',
+                child: TextButton.icon(
+                  onPressed: showQueueDialog,
+                  icon: const Icon(Icons.link_rounded, size: 18),
+                  label: const Text('Add manually'),
+                ),
               ),
             ],
           ),
