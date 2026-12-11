@@ -186,7 +186,9 @@ async def process_job(api, job):
         response.raise_for_status()
     finally:
         if adapter is not None:
-            adapter.close()
+            close = getattr(adapter, "close", None)
+            if callable(close):
+                close()
         lease_task.cancel()
         try:
             await lease_task
