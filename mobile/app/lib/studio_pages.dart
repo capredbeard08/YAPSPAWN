@@ -2,11 +2,41 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
+import 'app_events.dart';
 
 const studioLime = Color(0xFFB8FF00);
 const studioPurple = Color(0xFF8B35FF);
 const studioPanel = Color(0xFF17191F);
 const studioMuted = Color(0xFF9A9DA8);
+
+Future<http.Response> _getWithWakeRetry(
+  Uri uri, {
+  Map<String, String>? headers,
+}) async {
+  http.Response? lastResponse;
+  for (var attempt = 0; attempt < 4; attempt++) {
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(Duration(seconds: attempt == 0 ? 8 : 18));
+      lastResponse = response;
+      if ((response.statusCode < 500 && response.statusCode != 429) || attempt == 3) {
+        return response;
+      }
+    } catch (_) {
+      // Retry transient DNS failures and Render free-instance cold starts.
+    }
+    if (attempt < 3) {
+      await Future<void>.delayed(Duration(seconds: 2 + attempt * 3));
+    }
+  }
+  if (lastResponse != null) return lastResponse;
+  throw Exception(
+    'Syncral is still waking up or temporarily unreachable. The app retried automatically; please try again shortly.',
+  );
+}
+
+
 
 class AnalyticsPage extends StatefulWidget {
   const AnalyticsPage({required this.jobs, required this.creators, super.key});
@@ -213,7 +243,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
   Future<dynamic> request(String path, {Map<String,dynamic>? body}) async {
     final uri=Uri.parse('${widget.apiBase}$path');
     final response=body==null
-      ? await http.get(uri,headers:headers)
+      ? await _getWithWakeRetry(uri,headers:headers)
       : await http.post(uri,headers:{...headers,'Content-Type':'application/json'},body:jsonEncode(body));
     final data=response.body.isEmpty?{}:jsonDecode(response.body);
     if(response.statusCode<200||response.statusCode>=300) {
@@ -223,7 +253,13 @@ class _AutonomyPageState extends State<AutonomyPage> {
   }
 
   @override
-  void initState(){super.initState();refresh();}
+  void initState(){
+    super.initState();
+    youtubeConnectionEvents.addListener(_onYoutubeConnection);
+    refresh();
+  }
+
+  void _onYoutubeConnection() => refresh();
 
   Future<void> refresh() async {
     setState(()=>loading=true);
@@ -247,7 +283,14 @@ class _AutonomyPageState extends State<AutonomyPage> {
     try {
       final data=await request('/v1/youtube/connect');
       final uri=Uri.parse(data['authorization_url'].toString());
-      if(!await launchUrl(uri,mode:LaunchMode.externalApplication)) throw Exception('Could not open Google authorisation');
+      // Prefer an Android Custom Tab so the YouTube consent screen feels
+      // attached to Syncral while still using Google's supported browser OAuth.
+      var opened = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+      if (!opened) {
+        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      if (!opened) throw Exception('Could not open Google authorisation.');
+      if (mounted) setState(() => error = 'Complete Google authorisation. Syncral will return and refresh when you finish.');
     } catch(e){if(mounted)setState(()=>error=e.toString());}
   }
 
@@ -288,7 +331,11 @@ class _AutonomyPageState extends State<AutonomyPage> {
   }
 
   @override
-  void dispose() {timeController.dispose();super.dispose();}
+  void dispose() {
+    youtubeConnectionEvents.removeListener(_onYoutubeConnection);
+    timeController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

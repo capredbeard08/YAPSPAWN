@@ -1,7 +1,7 @@
 name: Syncral Android APK
 on:
   push:
-    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth, feature/syncral-mobile-experience]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
@@ -16,7 +16,7 @@ on:
         description: API base URL embedded in the APK
         required: true
 concurrency:
-  group: syncral-android-${{ github.event.pull_request.number || github.ref }}
+  group: syncral-android-${{ github.event.pull_request.number || github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   build-apk:
@@ -31,6 +31,22 @@ jobs:
         with:
           channel: stable
           cache: true
+      # Keep one stable test-signing certificate across CI builds so Android
+      # OAuth registration does not break every time a new APK is produced.
+      - name: Restore stable Android test signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: syncral-android-debug-keystore-v1
+      - name: Create stable Android test signing key if needed
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+              -storetype JKS -storepass android -alias androiddebugkey \
+              -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US" -noprompt
+          fi
       - name: Generate Android project files
         run: |
           mkdir -p /tmp/syncral-android
@@ -58,6 +74,9 @@ jobs:
               '''
               manifest = manifest[:match.start(2)] + activity_body + intent_filter + manifest[match.end(2):]
           p.write_text(manifest)
+          if 'android.permission.INTERNET' not in manifest:
+              manifest = manifest.replace('<application', '    <uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
+              p.write_text(manifest)
           root = ET.parse(p).getroot()
           android = '{http://schemas.android.com/apk/res/android}'
           embedding = [node for node in root.iter('meta-data')
@@ -87,7 +106,7 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || (github.ref_name == 'feature/syncral-google-device-auth' && 'https://syncral-auth-test-80yj.onrender.com') || '' }}
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || ((github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feature/syncral-google-device-auth' || github.ref_name == 'feature/syncral-google-device-auth' || github.ref_name == 'feature/syncral-mobile-experience') && 'https://syncral-auth-test-80yj.onrender.com') || '' }}
         run: |
           if [ -z "$API_BASE_URL" ]; then
             echo "A real API_BASE_URL is required. Refusing to build an APK with a placeholder backend."
@@ -101,6 +120,17 @@ jobs:
             *syncral.invalid*) echo "Placeholder API_BASE_URL is not allowed."; exit 1 ;;
           esac
           flutter build apk --release --dart-define=SYNCRAL_API_BASE_URL="$API_BASE_URL"
+      - name: Report Android OAuth registration details
+        working-directory: /tmp/syncral-android
+        run: |
+          PACKAGE_NAME=$(grep -E 'applicationId' android/app/build.gradle* | head -1 | sed -E 's/.*applicationId[ =]+"([^"]+)".*/\\1/')
+          echo "Android package: ${PACKAGE_NAME:-com.syncral.syncral}" | tee -a "$GITHUB_STEP_SUMMARY"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          SHA1=$(keytool -printcert -jarfile "$APK" 2>/dev/null | awk -F': ' '/SHA1:/{print $2; exit}')
+          if [ -z "$SHA1" ] && [ -f "$HOME/.android/debug.keystore" ]; then
+            SHA1=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | awk -F': ' '/SHA1:/{print $2; exit}')
+          fi
+          echo "APK signing SHA-1: ${SHA1:-not found}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
