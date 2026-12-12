@@ -1,0 +1,13 @@
+{
+  "name": "syncral-engine-2-map-studio",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "render": "node render.cjs",
+    "countries": "node generate-countries.cjs"
+  },
+  "dependencies": {
+    "playwright": "1.57.0",
+    "world-countries": "5.1.0"
+  }
+}
