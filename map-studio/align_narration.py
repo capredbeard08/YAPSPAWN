@@ -1,4 +1,4 @@
-import json, math
+import json
 from pathlib import Path
 import soundfile as sf
 import whisper
@@ -20,7 +20,7 @@ for segment in result.get("segments", []):
                           "word": token})
 if not words:
     raise RuntimeError("No timestamped words returned by speech alignment")
-# Build readable 3-4 word caption cards directly from word-level audio timestamps.
+
 captions, group = [], []
 for word in words:
     group.append(word)
@@ -30,11 +30,19 @@ for word in words:
         group = []
 if group:
     captions.append([group[0]["start"], group[-1]["end"], " ".join(x["word"] for x in group)])
-# Keep a little end-card time after the final spoken word; never accelerate narration.
+
 final_duration = round(duration + 1.2, 3)
-scale = final_duration / 31.0
+spec_path = Path("film-spec.json")
+base_duration = 31.0
+if spec_path.exists():
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    base_duration = float(spec["film"]["duration"])
+if base_duration <= 0:
+    raise RuntimeError("Film specification duration must be positive")
+scale = final_duration / base_duration
+
 payload = {"duration": final_duration, "audio_seconds": round(duration, 3),
-           "words": words, "captions": captions}
+           "base_duration": base_duration, "words": words, "captions": captions}
 Path("out").mkdir(exist_ok=True)
 Path("out/caption-timing.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
 js = """// Generated from word timestamps measured against narration.wav.

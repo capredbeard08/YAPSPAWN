@@ -1,13 +1,21 @@
-name: Engine 2 render # narration-aligned captions and natural-speed audio
+name: Engine 2 render # reusable film-spec input
 on:
   workflow_dispatch:
+    inputs:
+      film_spec_json:
+        description: "JSON with topic, narration and scene_plan (recommended), or topic, narration and film. Leave blank for the checked-in default."
+        required: false
+        type: string
   push:
-    branches: [engine2-operational, engine2-audio, engine2-sync-fix, main]
+    branches: [engine2-operational, engine2-audio, engine2-sync-fix, engine2-input-system, main]
     paths:
       - 'map-studio/**'
       - '.github/workflows/engine2-render.yml'
 permissions:
   contents: read
+concurrency:
+  group: engine2-render
+  cancel-in-progress: true
 jobs:
   render:
     runs-on: ubuntu-24.04
@@ -36,9 +44,32 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install qwen-tts soundfile
-          # Use OpenAI Whisper's FFmpeg loader; this avoids the PyAV ABI/API conflict.
           python -m pip install openai-whisper
           python -c "import whisper; print('Whisper import: OK')"
+      - name: Test custom scene-plan fixture
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from build_scene_plan import build_scene_plan
+          spec = json.loads(Path('scene-plan.example.json').read_text(encoding='utf-8'))
+          film = build_scene_plan(spec)
+          assert film is not None, 'scene planner returned no film'
+          assert len(film['camera']) >= len(spec['scene_plan']['scenes']), 'missing camera keyframes'
+          assert film['duration'] == spec['scene_plan']['duration']
+          assert len(film['layers']) > 0, 'scene planner produced no visual layers'
+          assert all(a['t'] <= b['t'] for a, b in zip(film['camera'], film['camera'][1:])), 'camera keyframes are not ordered'
+          print('SCENE_PLAN_FIXTURE=PASS')
+          print('SCENES=' + str(len(spec['scene_plan']['scenes'])))
+          print('CAMERA_KEYFRAMES=' + str(len(film['camera'])))
+          print('GENERATED_LAYERS=' + str(len(film['layers'])))
+          PY
+      - name: Apply and validate film input
+        env:
+          FILM_SPEC_JSON: ${{ inputs.film_spec_json }}
+        run: |
+          python apply_film_spec.py
+          python build_scene_plan.py
       - name: Generate documentary narration
         env:
           HF_HOME: ${{ runner.temp }}/hf-cache
