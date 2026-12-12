@@ -44,7 +44,7 @@ jobs:
         run: |
           test -f "$HOME/.android/debug.keystore" || { echo "Existing Syncral signing key was not restored; refusing to create a new key."; exit 1; }
           ACTUAL=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | awk -F': ' '/SHA1:/{print $2; exit}')
-          EXPECTED="DD:BF:1C:C5:20:00:7D:71:E6:1F:0A:7B:8B:7C:12:F3:0B:BA:32:1A"
+          EXPECTED="FA:D5:83:B3:32:F5:88:59:52:CA:9A:7E:AF:DD:76:01:23:38:56:B7"
           echo "Restored signing SHA-1: $ACTUAL"
           test "$ACTUAL" = "$EXPECTED" || { echo "Signing key mismatch; refusing to build."; exit 1; }
       - name: Generate Android project files
