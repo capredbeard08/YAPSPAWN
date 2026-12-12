@@ -31,7 +31,7 @@ jobs:
       - name: Download NASA Blue Marble map
         run: |
           mkdir -p assets
-          curl -L --fail --retry 3 'https://eoimages.gsfc.nasa.gov/images/imagerecords/74000/74218/world.topo.bathy.200412.3x5400x2700.jpg' -o assets/earth.jpg
+          curl -L --fail --retry 2 --connect-timeout 15 --max-time 120 'https://portal.nccs.nasa.gov/datashare/astg/training/python/cartopy/background_images/BM_world.200412.3x5400x2700.jpg' -o assets/earth.jpg
           test -s assets/earth.jpg
       - name: Generate country geometry
         run: npm run countries
