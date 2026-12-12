@@ -8,7 +8,6 @@ on:
       - '.github/workflows/engine2-render.yml'
 permissions:
   contents: read
-  actions: read
 jobs:
   render:
     runs-on: ubuntu-latest
@@ -21,8 +20,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: map-studio/package-lock.json
       - name: Install FFmpeg
         run: |
           sudo apt-get update
