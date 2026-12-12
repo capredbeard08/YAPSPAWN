@@ -92,6 +92,9 @@ def build_scene_plan(spec):
 
 def main():
     path = Path("film-spec.json")
+    if not path.exists():
+        print("SCENE_PLAN=SKIPPED (default checked-in film)")
+        return
     spec = json.loads(path.read_text(encoding="utf-8"))
     generated = build_scene_plan(spec)
     if generated is None:
