@@ -1,0 +1,59 @@
+{
+  "topic": "Example: how the Sahara feeds the Amazon",
+  "narration": "Write the complete documentary narration here. Keep it factual, sourced, and long enough for the intended film. The engine will generate the voiceover and measure word timings automatically.",
+  "film": {
+    "size": [
+      1080,
+      1920
+    ],
+    "fps": 30,
+    "duration": 30,
+    "camera": [
+      {
+        "t": 0,
+        "lon": -60,
+        "lat": -4,
+        "span": 65,
+        "rot": 0
+      },
+      {
+        "t": 30,
+        "lon": -60,
+        "lat": -4,
+        "span": 50,
+        "rot": 0
+      }
+    ],
+    "layers": [
+      {
+        "type": "title",
+        "text": "Documentary title",
+        "x": 0.5,
+        "y": 0.25,
+        "size": 92,
+        "in": 0,
+        "out": 5
+      },
+      {
+        "type": "country",
+        "name": "Brazil",
+        "color": "#39d353",
+        "alpha": 0.35,
+        "in": 0.5,
+        "out": 25
+      },
+      {
+        "type": "label",
+        "text": "Place name",
+        "lon": -60,
+        "lat": -12,
+        "size": 40,
+        "in": 2,
+        "out": 10
+      }
+    ],
+    "captionWords": 4,
+    "captionY": 0.71,
+    "captionSize": 50
+  }
+}
