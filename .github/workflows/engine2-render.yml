@@ -2,7 +2,7 @@ name: Engine 2 render
 on:
   workflow_dispatch:
   push:
-    branches: [engine2-operational, main]
+    branches: [engine2-operational, engine2-audio, main]
     paths:
       - 'map-studio/**'
       - '.github/workflows/engine2-render.yml'
@@ -11,7 +11,7 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: map-studio
@@ -20,6 +20,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
       - name: Install FFmpeg
         run: |
           sudo apt-get update
@@ -28,6 +32,16 @@ jobs:
         run: npm install
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - name: Install Qwen3-TTS
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install qwen-tts soundfile
+      - name: Generate documentary narration
+        env:
+          HF_HOME: ${{ runner.temp }}/hf-cache
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: python generate_narration.py
       - name: Download NASA Blue Marble map
         run: |
           mkdir -p assets
@@ -35,12 +49,16 @@ jobs:
           test -s assets/earth.jpg
       - name: Generate country geometry
         run: npm run countries
-      - name: Render Engine 2
+      - name: Render Engine 2 visuals
         run: npm run render
-      - name: Upload MP4 and preview frames
+      - name: Mix narration and sound design
+        run: bash mix-audio.sh
+      - name: Upload finished MP4 and preview frames
         uses: actions/upload-artifact@v4
         with:
-          name: engine2-render
-          path: map-studio/out/
+          name: engine2-final-video
+          path: |
+            map-studio/out/engine2-final.mp4
+            map-studio/out/frame-*.png
           if-no-files-found: error
           retention-days: 7
