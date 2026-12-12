@@ -140,7 +140,7 @@
 
   /* ---------- captions: sentences are cut into 2-3 word chunks ---------- */
   const caps = [];
-  for (const [t0, t1, text] of F.captions || []) {
+  for (const [t0, t1, text] of window.CAPTION_DATA || F.captions || []) {
     const words = text.split(/\s+/), n = F.captionWords || 3, chunks = [];
     for (let i = 0; i < words.length; i += n) chunks.push(words.slice(i, i + n));
     if (chunks.length > 1 && chunks[chunks.length - 1].length === 1) chunks[chunks.length - 2].push(...chunks.pop());
