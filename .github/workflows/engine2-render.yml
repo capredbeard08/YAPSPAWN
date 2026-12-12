@@ -1,0 +1,49 @@
+name: Engine 2 render
+on:
+  workflow_dispatch:
+  push:
+    branches: [engine2-operational, main]
+    paths:
+      - 'map-studio/**'
+      - '.github/workflows/engine2-render.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: map-studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: map-studio/package-lock.json
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install Node dependencies
+        run: npm install
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Download NASA Blue Marble map
+        run: |
+          mkdir -p assets
+          curl -L --fail --retry 3 'https://eoimages.gsfc.nasa.gov/images/imagerecords/74000/74218/world.topo.bathy.200412.3x5400x2700.jpg' -o assets/earth.jpg
+          test -s assets/earth.jpg
+      - name: Generate country geometry
+        run: npm run countries
+      - name: Render Engine 2
+        run: npm run render
+      - name: Upload MP4 and preview frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine2-render
+          path: map-studio/out/
+          if-no-files-found: error
+          retention-days: 7
