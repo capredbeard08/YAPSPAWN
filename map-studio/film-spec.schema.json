@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YAPSPAWN Engine 2 Film Specification",
+  "type": "object",
+  "required": [
+    "topic",
+    "narration",
+    "film"
+  ],
+  "properties": {
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "narration": {
+      "type": "string",
+      "minLength": 100
+    },
+    "film": {
+      "type": "object",
+      "required": [
+        "size",
+        "fps",
+        "duration",
+        "camera",
+        "layers"
+      ],
+      "properties": {
+        "size": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 320
+            },
+            {
+              "type": "integer",
+              "minimum": 320
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "fps": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 60
+        },
+        "duration": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "camera": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": [
+              "t",
+              "lon",
+              "lat",
+              "span"
+            ],
+            "properties": {
+              "t": {
+                "type": "number"
+              },
+              "lon": {
+                "type": "number"
+              },
+              "lat": {
+                "type": "number"
+              },
+              "span": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "rot": {
+                "type": "number"
+              },
+              "hold": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "in"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "country",
+                  "zone",
+                  "icon",
+                  "label",
+                  "title",
+                  "ring",
+                  "wind",
+                  "arrow",
+                  "pulse",
+                  "counter",
+                  "grade",
+                  "source"
+                ]
+              },
+              "in": {
+                "type": "number"
+              },
+              "out": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "captionWords": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 6
+        },
+        "captionY": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "captionSize": {
+          "type": "number",
+          "minimum": 20,
+          "maximum": 100
+        }
+      }
+    }
+  }
+}
