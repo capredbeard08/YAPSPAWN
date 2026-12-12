@@ -44,10 +44,9 @@ def build_scene_plan(spec):
         if not -180 <= lon <= 180 or not -90 <= lat <= 90 or span <= 0:
             raise ValueError(f"Scene {index + 1} has invalid focus coordinates/span")
         begin, finish = round(start_t, 3), round(end_t, 3)
-        camera.extend([
-            {"t": begin, "lon": lon, "lat": lat, "span": span, "rot": float(focus.get("rot", 0))},
-            {"t": finish, "lon": lon, "lat": lat, "span": span, "rot": float(focus.get("rot", 0))}
-        ])
+        camera.append(
+            {"t": begin, "lon": lon, "lat": lat, "span": span, "rot": float(focus.get("rot", 0))}
+        )
 
         def add(layer):
             layer["in"], layer["out"] = begin, finish
