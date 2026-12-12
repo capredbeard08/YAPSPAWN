@@ -1,4 +1,4 @@
-name: Engine 2 render
+name: Engine 2 render # narration-aligned captions and natural-speed audio
 on:
   workflow_dispatch:
   push:
