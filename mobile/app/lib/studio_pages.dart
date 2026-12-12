@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -397,8 +398,10 @@ class _Engine2PageState extends State<Engine2Page> {
   static const _workflowUrl =
       'https://github.com/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml?query=branch%3Afeature%2Fsyncral-autonomous-engine';
 
+  final specController = TextEditingController();
   List<Map<String, dynamic>> runs = [];
   bool loading = false;
+  bool opening = false;
   String? error;
 
   @override
@@ -407,20 +410,23 @@ class _Engine2PageState extends State<Engine2Page> {
     refresh();
   }
 
+  @override
+  void dispose() {
+    specController.dispose();
+    super.dispose();
+  }
+
   Future<void> refresh() async {
     setState(() { loading = true; error = null; });
     try {
-      final response = await http.get(
-        Uri.parse(_runsUrl),
-        headers: const {'Accept': 'application/vnd.github+json'},
-      );
+      final response = await http.get(Uri.parse(_runsUrl),
+        headers: const {'Accept': 'application/vnd.github+json'});
       if (response.statusCode != 200) {
-        throw Exception('GitHub returned HTTP ' + response.statusCode.toString());
+        throw Exception('GitHub returned HTTP ${response.statusCode}');
       }
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final items = (data['workflow_runs'] as List<dynamic>? ?? [])
-          .map((item) => Map<String, dynamic>.from(item as Map))
-          .toList();
+          .map((item) => Map<String, dynamic>.from(item as Map)).toList();
       if (!mounted) return;
       setState(() => runs = items);
     } catch (e) {
@@ -431,30 +437,51 @@ class _Engine2PageState extends State<Engine2Page> {
   }
 
   Future<void> openWorkflow() async {
-    final opened = await launchUrl(
-      Uri.parse(_workflowUrl),
-      mode: LaunchMode.externalApplication,
-    );
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the Engine 2 workflow.')),
-      );
+    final raw = specController.text.trim();
+    if (raw.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(raw);
+        if (parsed is! Map<String, dynamic>) {
+          throw const FormatException('The film specification must be a JSON object.');
+        }
+        await Clipboard.setData(ClipboardData(text: jsonEncode(parsed)));
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Invalid film-spec JSON: ${e.toString().replaceFirst('FormatException: ', '')}')),
+        );
+        return;
+      }
+    }
+    setState(() => opening = true);
+    try {
+      final opened = await launchUrl(Uri.parse(_workflowUrl),
+          mode: LaunchMode.externalApplication);
+      if (!opened) throw Exception('Could not open the Engine 2 workflow.');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(raw.isEmpty
+          ? 'Workflow opened. Choose Run workflow.'
+          : 'Film specification copied. Paste it into film_spec_json, then choose Run workflow.'),
+      ));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally {
+      if (mounted) setState(() => opening = false);
     }
   }
 
   Color _statusColor(Map<String, dynamic> run) {
     if (run['status'] != 'completed') return studioPurple;
-    return run['conclusion'] == 'success'
-        ? studioLime
-        : const Color(0xFFFF765E);
+    return run['conclusion'] == 'success' ? studioLime : const Color(0xFFFF765E);
   }
 
   String _status(Map<String, dynamic> run) {
     final status = (run['status'] ?? 'unknown').toString();
-    if (status == 'completed') {
-      return (run['conclusion'] ?? 'completed').toString().toUpperCase();
-    }
-    return status.toUpperCase();
+    return status == 'completed'
+      ? (run['conclusion'] ?? 'completed').toString().toUpperCase()
+      : status.toUpperCase();
   }
 
   @override
@@ -467,41 +494,42 @@ class _Engine2PageState extends State<Engine2Page> {
           const Expanded(child: Text('Engine 2', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900))),
           IconButton(onPressed: loading ? null : refresh, icon: const Icon(Icons.refresh)),
         ]),
-        const Text('Documentary map renderer · build monitor', style: TextStyle(color: studioMuted)),
+        const Text('Documentary map renderer · launch & build monitor', style: TextStyle(color: studioMuted)),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: studioPanel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: studioLime.withOpacity(.28)),
-          ),
+          decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: studioLime.withOpacity(.28))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Row(children: [
-              Icon(Icons.public, color: studioLime, size: 24),
-              SizedBox(width: 9),
-              Text('Narrated map documentaries', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+              Icon(Icons.public, color: studioLime, size: 24), SizedBox(width: 9),
+              Text('Launch a narrated map film', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
             ]),
             const SizedBox(height: 9),
-            const Text(
-              'Engine 2 builds a timed map film from narration and a scene plan, aligns captions to speech, mixes sound design and renders the finished vertical video.',
-              style: TextStyle(color: studioMuted, height: 1.45),
-            ),
+            const Text('Paste a complete film_spec_json object. It must contain topic, narration and a researched scene_plan (or a supported film object). The app validates and copies it, then opens GitHub’s Run workflow form.',
+              style: TextStyle(color: studioMuted, height: 1.45)),
             const SizedBox(height: 12),
-            const Text(
-              'Custom scene-plan input is supported. Topic research and factual scene creation still require a supplied, researched scene plan.',
-              style: TextStyle(color: studioMuted, fontSize: 11, height: 1.4),
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: openWorkflow,
-                icon: const Icon(Icons.rocket_launch),
-                label: const Text('Open Engine 2 render controls'),
-                style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black),
+            TextField(
+              controller: specController,
+              minLines: 5,
+              maxLines: 12,
+              keyboardType: TextInputType.multiline,
+              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+              decoration: const InputDecoration(
+                hintText: '{"topic":"...","narration":"...","scene_plan":{...}}',
+                labelText: 'Film specification JSON',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
               ),
             ),
+            const SizedBox(height: 12),
+            SizedBox(width: double.infinity, child: FilledButton.icon(
+              onPressed: opening ? null : openWorkflow,
+              icon: opening ? const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2))
+                : const Icon(Icons.rocket_launch),
+              label: const Text('Copy spec & open render controls'),
+              style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black),
+            )),
           ]),
         ),
         const SizedBox(height: 18),
@@ -510,35 +538,31 @@ class _Engine2PageState extends State<Engine2Page> {
         if (loading && runs.isEmpty)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
         if (error != null)
-          Container(
-            padding: const EdgeInsets.all(12),
+          Container(padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(12)),
-            child: Text(error!, style: const TextStyle(color: Color(0xFFFF765E))),
-          ),
+            child: Text(error!, style: const TextStyle(color: Color(0xFFFF765E)))),
         if (!loading && runs.isEmpty && error == null)
           const Text('No Engine 2 builds found yet.', style: TextStyle(color: studioMuted)),
         for (final run in runs)
           Container(
-            margin: const EdgeInsets.only(bottom: 9),
-            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.only(bottom: 9), padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(14)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(child: Text('Build #' + (run['run_number'] ?? '—').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
+                Expanded(child: Text('Build #${run['run_number'] ?? '—'}',
+                  style: const TextStyle(fontWeight: FontWeight.w800))),
                 Text(_status(run), style: TextStyle(color: _statusColor(run), fontSize: 11, fontWeight: FontWeight.w900)),
               ]),
               const SizedBox(height: 5),
-              Text((run['head_branch'] ?? 'unknown branch').toString(), style: const TextStyle(color: studioMuted, fontSize: 11)),
+              Text((run['head_branch'] ?? 'unknown branch').toString(),
+                style: const TextStyle(color: studioMuted, fontSize: 11)),
               const SizedBox(height: 8),
-              Text((run['display_title'] ?? run['name'] ?? 'Engine 2 render').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text((run['display_title'] ?? run['name'] ?? 'Engine 2 render').toString(),
+                maxLines: 2, overflow: TextOverflow.ellipsis),
               if (run['html_url'] is String)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: () => launchUrl(Uri.parse(run['html_url']), mode: LaunchMode.externalApplication),
-                    child: const Text('Build details'),
-                  ),
-                ),
+                Align(alignment: Alignment.centerRight, child: TextButton(
+                  onPressed: () => launchUrl(Uri.parse(run['html_url']), mode: LaunchMode.externalApplication),
+                  child: const Text('Build details'))),
             ]),
           ),
       ],
