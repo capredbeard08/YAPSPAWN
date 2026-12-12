@@ -33,7 +33,7 @@ jobs:
         with:
           channel: stable
           cache: true
-      # Reuse the exact stable signing key cached by the Dec 11 build.
+      # Reuse the exact stable signing key cached by the Dec 11 PR run; preserve this PR cache scope.
       # Fail closed if it is unavailable; never generate a replacement key.
       - name: Restore existing Syncral signing key
         uses: actions/cache@v4
