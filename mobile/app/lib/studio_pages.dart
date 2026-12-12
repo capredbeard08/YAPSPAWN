@@ -393,9 +393,9 @@ class Engine2Page extends StatefulWidget {
 
 class _Engine2PageState extends State<Engine2Page> {
   static const _runsUrl =
-      'https://api.github.com/repos/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml/runs?per_page=8&branch=engine2-sync-fix';
+      'https://api.github.com/repos/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml/runs?per_page=8&branch=feature%2Fsyncral-autonomous-engine';
   static const _workflowUrl =
-      'https://github.com/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml?query=branch%3Aengine2-sync-fix';
+      'https://github.com/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml?query=branch%3Afeature%2Fsyncral-autonomous-engine';
 
   List<Map<String, dynamic>> runs = [];
   bool loading = false;
