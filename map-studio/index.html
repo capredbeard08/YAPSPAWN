@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Map explainer</title>
+<style>
+html,body{margin:0;height:100%;background:#050b0e;overflow:hidden}
+canvas{position:absolute;left:0;top:0;transform-origin:0 0}
+#ui{position:fixed;left:0;right:0;bottom:0;display:flex;gap:12px;align-items:center;padding:10px 14px;background:rgba(0,0,0,.6);color:#fff;font:14px Arial,sans-serif}
+#ui input{flex:1}#ui button{font:inherit;padding:4px 12px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui"><button id="pp">Play</button><input id="bar" type="range" min="0" max="1" step="0.001" value="0"><span id="tc"></span></div>
+<audio id="vo"></audio>
+<script src="assets/countries.js"></script>
+<script src="film.js"></script>
+<script src="engine.js"></script>
+</body>
+</html>
