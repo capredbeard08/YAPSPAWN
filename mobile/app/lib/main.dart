@@ -888,6 +888,7 @@ class _DashboardState extends State<Dashboard> {
                     )),
                   ),
                   AutonomyPage(apiBase: apiBase, token: widget.token),
+                  const Engine2Page(),
                 ],
               ),
         bottomNavigationBar: NavigationBar(
@@ -902,6 +903,7 @@ class _DashboardState extends State<Dashboard> {
             NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library_rounded), label: 'Content'),
             NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded), label: 'Publish'),
             NavigationDestination(icon: Icon(Icons.smart_toy_outlined), selectedIcon: Icon(Icons.smart_toy_rounded), label: 'Autonomy'),
+            NavigationDestination(icon: Icon(Icons.public_outlined), selectedIcon: Icon(Icons.public_rounded), label: 'Engine 2'),
           ],
         ),
       );
