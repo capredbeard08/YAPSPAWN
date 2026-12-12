@@ -13,6 +13,9 @@ on:
       - '.github/workflows/engine2-render.yml'
 permissions:
   contents: read
+concurrency:
+  group: engine2-render
+  cancel-in-progress: true
 jobs:
   render:
     runs-on: ubuntu-24.04
