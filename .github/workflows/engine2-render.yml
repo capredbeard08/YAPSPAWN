@@ -2,7 +2,7 @@ name: Engine 2 render
 on:
   workflow_dispatch:
   push:
-    branches: [engine2-operational, engine2-audio, main]
+    branches: [engine2-operational, engine2-audio, engine2-sync-fix, main]
     paths:
       - 'map-studio/**'
       - '.github/workflows/engine2-render.yml'
@@ -35,13 +35,15 @@ jobs:
       - name: Install Qwen3-TTS
         run: |
           python -m pip install --upgrade pip
-          python -m pip install qwen-tts soundfile
+          python -m pip install qwen-tts soundfile faster-whisper
       - name: Generate documentary narration
         env:
           HF_HOME: ${{ runner.temp }}/hf-cache
           OMP_NUM_THREADS: "4"
           MKL_NUM_THREADS: "4"
-        run: python generate_narration.py
+        run: |
+          python generate_narration.py
+          python align_narration.py
       - name: Download NASA Blue Marble map
         run: |
           mkdir -p assets
@@ -60,5 +62,6 @@ jobs:
           path: |
             map-studio/out/engine2-final.mp4
             map-studio/out/frame-*.png
+            map-studio/out/caption-timing.json
           if-no-files-found: error
           retention-days: 7
