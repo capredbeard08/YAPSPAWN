@@ -1,22 +1,22 @@
 import json, math
 from pathlib import Path
 import soundfile as sf
-from faster_whisper import WhisperModel
+import whisper
 
 audio, sr = sf.read("narration.wav")
 duration = len(audio) / sr
-model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
-segments, info = model.transcribe(
+model = whisper.load_model("tiny.en", device="cpu")
+result = model.transcribe(
     "narration.wav", language="en", beam_size=5,
-    word_timestamps=True, vad_filter=False
+    word_timestamps=True, fp16=False
 )
 words = []
-for segment in segments:
-    for word in (segment.words or []):
-        token = word.word.strip()
+for segment in result.get("segments", []):
+    for word in segment.get("words", []):
+        token = word["word"].strip()
         if token:
-            words.append({"start": round(max(0, word.start), 3),
-                          "end": round(min(duration, word.end), 3),
+            words.append({"start": round(max(0, word["start"]), 3),
+                          "end": round(min(duration, word["end"]), 3),
                           "word": token})
 if not words:
     raise RuntimeError("No timestamped words returned by speech alignment")
