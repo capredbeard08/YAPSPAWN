@@ -29,6 +29,6 @@ for (const country of countries) {
 
 const target = path.join(__dirname, 'assets', 'countries.js');
 fs.mkdirSync(path.dirname(target), {recursive:true});
-fs.writeFileSync(target, 'window.COUNTRIES = ' + JSON.stringify(out) + ';\\n');
+fs.writeFileSync(target, 'window.COUNTRIES = ' + JSON.stringify(out) + ';\n');
 if (count < 150) throw new Error('Country geometry incomplete: only ' + count + ' countries matched');
 console.log('Generated country geometries:', count);
