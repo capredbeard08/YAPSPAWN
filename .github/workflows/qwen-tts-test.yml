@@ -1,0 +1,80 @@
+name: Qwen3-TTS CPU voice test
+
+on:
+  push:
+    branches: [qwen-tts-test]
+    paths:
+      - ".github/workflows/qwen-tts-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  synthesize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Qwen3-TTS
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install qwen-tts soundfile
+      - name: Generate documentary voice sample (CPU)
+        env:
+          HF_HOME: ${{ runner.temp }}/hf-cache
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: |
+          cat > test_qwen.py <<'PY'
+          import time
+          import soundfile as sf
+          import torch
+          from qwen_tts import Qwen3TTSModel
+
+          torch.set_num_threads(4)
+          model_id = "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+          print(f"Loading {model_id} on CPU")
+          started = time.time()
+          model = Qwen3TTSModel.from_pretrained(
+              model_id,
+              device_map="cpu",
+              dtype=torch.float32,
+          )
+          print(f"MODEL_LOAD_SECONDS={time.time() - started:.1f}")
+          print("SPEAKERS=" + ",".join(model.get_supported_speakers()))
+          text = (
+              "Across the Atlantic, invisible currents connect two distant worlds. "
+              "Dust lifted from the Sahara travels thousands of miles, carrying minerals "
+              "that help replenish the soils of the Amazon rainforest."
+          )
+          started = time.time()
+          wavs, sample_rate = model.generate_custom_voice(
+              text=text,
+              language="English",
+              speaker="Ryan",
+              instruct=(
+                  "Measured, authoritative natural-history documentary narration. "
+                  "Warm mature male voice, clear articulation, calm confidence, "
+                  "natural pauses, restrained emotion."
+              ),
+          )
+          audio = wavs[0]
+          sf.write("qwen3-documentary-test.wav", audio, sample_rate)
+          print(f"GENERATION_SECONDS={time.time() - started:.1f}")
+          print(f"AUDIO_SECONDS={len(audio) / sample_rate:.2f}")
+          print(f"SAMPLE_RATE={sample_rate}")
+          print("RESULT=SUCCESS")
+          PY
+          python test_qwen.py
+      - name: Upload voice sample
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3-documentary-voice-test
+          path: qwen3-documentary-test.wav
+          if-no-files-found: ignore
+          retention-days: 3
