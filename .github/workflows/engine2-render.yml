@@ -46,6 +46,24 @@ jobs:
           python -m pip install qwen-tts soundfile
           python -m pip install openai-whisper
           python -c "import whisper; print('Whisper import: OK')"
+      - name: Test custom scene-plan fixture
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from build_scene_plan import build_scene_plan
+          spec = json.loads(Path('scene-plan.example.json').read_text(encoding='utf-8'))
+          film = build_scene_plan(spec)
+          assert film is not None, 'scene planner returned no film'
+          assert len(film['camera']) >= len(spec['scene_plan']['scenes']), 'missing camera keyframes'
+          assert film['duration'] == spec['scene_plan']['duration']
+          assert len(film['layers']) > 0, 'scene planner produced no visual layers'
+          assert all(a['t'] <= b['t'] for a, b in zip(film['camera'], film['camera'][1:])), 'camera keyframes are not ordered'
+          print('SCENE_PLAN_FIXTURE=PASS')
+          print('SCENES=' + str(len(spec['scene_plan']['scenes'])))
+          print('CAMERA_KEYFRAMES=' + str(len(film['camera'])))
+          print('GENERATED_LAYERS=' + str(len(film['layers'])))
+          PY
       - name: Apply and validate film input
         env:
           FILM_SPEC_JSON: ${{ inputs.film_spec_json }}
