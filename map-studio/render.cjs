@@ -6,7 +6,6 @@ const {chromium} = require('playwright');
 const root = __dirname;
 const out = path.join(root, 'out');
 fs.mkdirSync(out, {recursive:true});
-const fps = 30;
 const video = path.join(out, 'video.mp4');
 
 (async () => {
@@ -18,7 +17,7 @@ const video = path.join(out, 'video.mp4');
     page.on('pageerror', err => process.stderr.write('[browser error] '+err.message+'\\n'));
     await page.goto('file://' + path.join(root,'index.html') + '?render=1', {waitUntil:'load'});
     await page.evaluate(() => window.READY);
-    const {duration, frames} = await page.evaluate(() => ({duration:window.DURATION,frames:Math.ceil(window.DURATION*window.FPS)}));
+    const {duration, frames, fps} = await page.evaluate(() => ({duration:window.DURATION,frames:Math.ceil(window.DURATION*window.FPS),fps:window.FPS}));
     if (!duration || !frames) throw new Error('Engine did not expose a valid duration/frame count');
     ff = spawn('ffmpeg', [
       '-y','-loglevel','error','-f','image2pipe','-vcodec','png','-framerate',String(fps),'-i','pipe:0',
