@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       film_spec_json:
-        description: "Complete film spec JSON (topic, narration, film). Leave blank to render the checked-in default."
+        description: "JSON with topic, narration and scene_plan (recommended), or topic, narration and film. Leave blank for the checked-in default."
         required: false
         type: string
   push:
@@ -49,7 +49,9 @@ jobs:
       - name: Apply and validate film input
         env:
           FILM_SPEC_JSON: ${{ inputs.film_spec_json }}
-        run: python apply_film_spec.py
+        run: |
+          python apply_film_spec.py
+          python build_scene_plan.py
       - name: Generate documentary narration
         env:
           HF_HOME: ${{ runner.temp }}/hf-cache
