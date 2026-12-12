@@ -383,3 +383,165 @@ class _AutonomyPageState extends State<AutonomyPage> {
     );
   }
 }
+
+
+class Engine2Page extends StatefulWidget {
+  const Engine2Page({super.key});
+  @override
+  State<Engine2Page> createState() => _Engine2PageState();
+}
+
+class _Engine2PageState extends State<Engine2Page> {
+  static const _runsUrl =
+      'https://api.github.com/repos/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml/runs?per_page=8&branch=engine2-sync-fix';
+  static const _workflowUrl =
+      'https://github.com/capredbeard08/YAPSPAWN/actions/workflows/engine2-render.yml?query=branch%3Aengine2-sync-fix';
+
+  List<Map<String, dynamic>> runs = [];
+  bool loading = false;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    setState(() { loading = true; error = null; });
+    try {
+      final response = await http.get(
+        Uri.parse(_runsUrl),
+        headers: const {'Accept': 'application/vnd.github+json'},
+      );
+      if (response.statusCode != 200) {
+        throw Exception('GitHub returned HTTP ' + response.statusCode.toString());
+      }
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final items = (data['workflow_runs'] as List<dynamic>? ?? [])
+          .map((item) => Map<String, dynamic>.from(item as Map))
+          .toList();
+      if (!mounted) return;
+      setState(() => runs = items);
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> openWorkflow() async {
+    final opened = await launchUrl(
+      Uri.parse(_workflowUrl),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open the Engine 2 workflow.')),
+      );
+    }
+  }
+
+  Color _statusColor(Map<String, dynamic> run) {
+    if (run['status'] != 'completed') return studioPurple;
+    return run['conclusion'] == 'success'
+        ? studioLime
+        : const Color(0xFFFF765E);
+  }
+
+  String _status(Map<String, dynamic> run) {
+    final status = (run['status'] ?? 'unknown').toString();
+    if (status == 'completed') {
+      return (run['conclusion'] ?? 'completed').toString().toUpperCase();
+    }
+    return status.toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    onRefresh: refresh,
+    child: ListView(
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
+      children: [
+        Row(children: [
+          const Expanded(child: Text('Engine 2', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900))),
+          IconButton(onPressed: loading ? null : refresh, icon: const Icon(Icons.refresh)),
+        ]),
+        const Text('Documentary map renderer · build monitor', style: TextStyle(color: studioMuted)),
+        const SizedBox(height: 16),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: studioPanel,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: studioLime.withOpacity(.28)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Row(children: [
+              Icon(Icons.public, color: studioLime, size: 24),
+              SizedBox(width: 9),
+              Text('Narrated map documentaries', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            ]),
+            const SizedBox(height: 9),
+            const Text(
+              'Engine 2 builds a timed map film from narration and a scene plan, aligns captions to speech, mixes sound design and renders the finished vertical video.',
+              style: TextStyle(color: studioMuted, height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Custom scene-plan input is supported. Topic research and factual scene creation still require a supplied, researched scene plan.',
+              style: TextStyle(color: studioMuted, fontSize: 11, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: openWorkflow,
+                icon: const Icon(Icons.rocket_launch),
+                label: const Text('Open Engine 2 render controls'),
+                style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 18),
+        const Text('Recent builds', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        if (loading && runs.isEmpty)
+          const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator())),
+        if (error != null)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(12)),
+            child: Text(error!, style: const TextStyle(color: Color(0xFFFF765E))),
+          ),
+        if (!loading && runs.isEmpty && error == null)
+          const Text('No Engine 2 builds found yet.', style: TextStyle(color: studioMuted)),
+        for (final run in runs)
+          Container(
+            margin: const EdgeInsets.only(bottom: 9),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text('Build #' + (run['run_number'] ?? '—').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
+                Text(_status(run), style: TextStyle(color: _statusColor(run), fontSize: 11, fontWeight: FontWeight.w900)),
+              ]),
+              const SizedBox(height: 5),
+              Text((run['head_branch'] ?? 'unknown branch').toString(), style: const TextStyle(color: studioMuted, fontSize: 11)),
+              const SizedBox(height: 8),
+              Text((run['display_title'] ?? run['name'] ?? 'Engine 2 render').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (run['html_url'] is String)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => launchUrl(Uri.parse(run['html_url']), mode: LaunchMode.externalApplication),
+                    child: const Text('Build details'),
+                  ),
+                ),
+            ]),
+          ),
+      ],
+    ),
+  );
+}
