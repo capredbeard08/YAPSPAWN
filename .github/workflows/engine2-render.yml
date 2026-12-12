@@ -1,8 +1,13 @@
-name: Engine 2 render # narration-aligned captions and natural-speed audio
+name: Engine 2 render # reusable film-spec input
 on:
   workflow_dispatch:
+    inputs:
+      film_spec_json:
+        description: "Complete film spec JSON (topic, narration, film). Leave blank to render the checked-in default."
+        required: false
+        type: string
   push:
-    branches: [engine2-operational, engine2-audio, engine2-sync-fix, main]
+    branches: [engine2-operational, engine2-audio, engine2-sync-fix, engine2-input-system, main]
     paths:
       - 'map-studio/**'
       - '.github/workflows/engine2-render.yml'
@@ -36,9 +41,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install qwen-tts soundfile
-          # Use OpenAI Whisper's FFmpeg loader; this avoids the PyAV ABI/API conflict.
           python -m pip install openai-whisper
           python -c "import whisper; print('Whisper import: OK')"
+      - name: Apply and validate film input
+        env:
+          FILM_SPEC_JSON: ${{ inputs.film_spec_json }}
+        run: python apply_film_spec.py
       - name: Generate documentary narration
         env:
           HF_HOME: ${{ runner.temp }}/hf-cache
