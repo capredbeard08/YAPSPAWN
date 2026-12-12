@@ -1,15 +1,12 @@
-# Engine 2 — repeatable documentary inputs
+# Engine 2 — narrated scene planning
 
-The checked-in Amazon/Sahara film remains the default. To render a different documentary, run **Actions → Engine 2 render → Run workflow** and paste a complete JSON film specification into `film_spec_json`.
+A supplied \`scene_plan\` is converted into the renderer's camera path and scene layers automatically.
 
-Use `film-spec.example.json` as the starting template. The input must contain:
+Each scene contains:
+- \`narration_excerpt\`: an exact phrase from the narration. The planner locates it in order and calculates scene timing from its word position.
+- \`focus\`: longitude, latitude and camera span.
+- Optional \`country\`, \`title\`, \`labels\`, \`zones\`, \`icons\`, \`arrows\` and \`source\` overlays.
 
-- `topic`: documentary subject/title.
-- `narration`: the complete factual voiceover script (at least 20 words).
-- `film`: visual timeline data consumed by the map engine: canvas size, fps, base duration, camera keyframes and scene layers.
+The planner creates camera keyframes and timed layers. Whisper then scales the visual timeline to the measured narration duration. You no longer need to hand-author the complete camera and layer arrays.
 
-The workflow validates the input before generating audio. Invalid or incomplete inputs fail before the expensive TTS step. Word-level Whisper timestamps drive captions. Camera keyframes and timed layer boundaries are scaled together to fit the generated narration; narration is never sped up.
-
-Supported scene layer types: `country`, `zone`, `icon`, `label`, `title`, `ring`, `wind`, `arrow`, `pulse`, `counter`, `grade`, `source`.
-
-Important: the renderer does not yet invent researched scenes from a topic. Each new documentary needs a matching camera/layer plan in the JSON. This prevents a new voiceover from being paired with unrelated Amazon visuals.
+The scene facts, coordinates, source references and narration must still be researched and supplied. This version does not invent factual geography from a topic alone or silently guess locations. A research/LLM stage can be connected when a supported, credentialed research provider is available.
