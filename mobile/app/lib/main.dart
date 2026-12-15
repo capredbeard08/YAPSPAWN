@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'clip_review.dart';
+import 'engine2_page.dart';
 import 'studio_pages.dart';
 import 'app_events.dart';
 
@@ -1072,7 +1073,7 @@ class _DashboardState extends State<Dashboard> {
                     )),
                   ),
                   AutonomyPage(apiBase: apiBase, token: widget.token),
-                  const Engine2Page(),
+                  Engine2Page(apiBase: apiBase, token: widget.token),
                 ],
               ),
         bottomNavigationBar: NavigationBar(
