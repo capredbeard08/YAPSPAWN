@@ -28,6 +28,8 @@ async def require_app_token(
             or owner_session.owner_email.lower() != settings.syncral_owner_email.lower()
         ):
             raise HTTPException(401, "Your session has expired. Sign in again.")
+        # Release the pooled connection now; long requests must not hold it.
+        await session.rollback()
         return
     raise HTTPException(401, "Sign in with your authorised Google account.")
 

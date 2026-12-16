@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     transcription_base_url: str = ""
     transcription_api_key: str = ""
     transcription_model: str = ""
+    github_engine2_token: str = ""
+    github_engine2_repo: str = "capredbeard08/YAPSPAWN"
+    github_engine2_ref: str = "engine2-sync-fix"
+    github_engine2_workflow: str = "engine2-render.yml"
+    engine2_cache_dir: str = "/tmp/syncral-engine2"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

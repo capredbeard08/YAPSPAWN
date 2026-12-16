@@ -29,3 +29,5 @@ services:
         sync: false
       - key: WORKER_TOKEN
         sync: false
+      - key: GITHUB_ENGINE2_TOKEN
+        sync: false
