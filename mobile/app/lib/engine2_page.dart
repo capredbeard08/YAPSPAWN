@@ -24,10 +24,12 @@ class _Engine2PageState extends State<Engine2Page> {
   final title = TextEditingController();
   final description = TextEditingController();
   final tags = TextEditingController();
+  final topicController = TextEditingController();
   List<Map<String, dynamic>> runs = [];
   List<Map<String, dynamic>> channels = [];
   Map<String, dynamic>? run;
   Map<String, dynamic>? uploaded;
+  Map<String, dynamic>? draft;
   VideoPlayerController? player;
   Timer? poller;
   DateTime? startedAt;
@@ -35,6 +37,7 @@ class _Engine2PageState extends State<Engine2Page> {
   String? selectedChannel, error, notice, failure;
   String privacy = 'private';
   bool busy = false, rendering = false, preparing = false, uploading = false, polling = false;
+  bool generating = false, reviewScript = true;
 
   Map<String, String> get headers => {'Accept': 'application/json', 'Authorization': 'Bearer ${widget.token}'};
 
@@ -48,7 +51,8 @@ class _Engine2PageState extends State<Engine2Page> {
         response = body == null
             ? await http.get(uri, headers: headers).timeout(timeout)
             : await http.post(uri, headers: {...headers, 'Content-Type': 'application/json'}, body: jsonEncode(body)).timeout(timeout);
-        if (![502, 503, 504].contains(response.statusCode)) break;
+        final retryCodes = body == null ? [502, 503, 504] : [503];
+        if (!retryCodes.contains(response.statusCode)) break;
       } on TimeoutException {
         if (body != null) rethrow; // never repeat a request that may have been processed
       } on http.ClientException {
@@ -85,6 +89,7 @@ class _Engine2PageState extends State<Engine2Page> {
     title.dispose();
     description.dispose();
     tags.dispose();
+    topicController.dispose();
     super.dispose();
   }
 
@@ -164,8 +169,8 @@ class _Engine2PageState extends State<Engine2Page> {
     await old?.dispose();
   }
 
-  Future<void> startRender({bool replace = false}) async {
-    final spec = parseSpec();
+  Future<void> startRender({bool replace = false, Map<String, dynamic>? ready}) async {
+    final spec = ready ?? parseSpec();
     if (spec == null) return;
     applyPublishBlock(spec);
     await closeReview();
@@ -177,18 +182,48 @@ class _Engine2PageState extends State<Engine2Page> {
       if (result['started'] != true) {
         setState(() => busy = false);
         final replaceIt = await confirm('A render is already running', 'Starting a new one cancels the current render. Replace it?', 'Replace');
-        if (replaceIt) await startRender(replace: true);
+        if (replaceIt) await startRender(replace: true, ready: spec);
         return;
       }
       startedAt = DateTime.now().toUtc();
       final id = result['run_id'];
-      setState(() => runId = id is int ? id : null);
+      setState(() { runId = id is int ? id : null; draft = null; });
       watch();
     } catch (e) {
       if (mounted) setState(() => error = message(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> generate() async {
+    await closeReview();
+    if (!mounted) return;
+    setState(() { generating = true; busy = true; error = null; failure = null; draft = null; uploaded = null; });
+    try {
+      final topic = topicController.text.trim();
+      final result = await api('/v1/engine2/generate', body: {if (topic.isNotEmpty) 'topic': topic}, timeout: const Duration(seconds: 170));
+      final data = Map<String, dynamic>.from(result as Map);
+      final spec = Map<String, dynamic>.from(data['spec'] as Map);
+      if (!mounted) return;
+      applyPublishBlock(spec);
+      if (reviewScript) {
+        setState(() => draft = data);
+      } else {
+        setState(() => generating = false);
+        await startRender(ready: spec);
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = message(e));
+    } finally {
+      if (mounted) setState(() { generating = false; busy = false; });
+    }
+  }
+
+  Future<void> renderDraft() async {
+    final current = draft;
+    if (current == null) return;
+    await startRender(ready: Map<String, dynamic>.from(current['spec'] as Map));
   }
 
   void watch() {
@@ -339,36 +374,101 @@ class _Engine2PageState extends State<Engine2Page> {
         padding: const EdgeInsets.all(16),
         decoration: cardDecoration,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('New film', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const Text('Make a film', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
           const Text(
-            'Paste a film specification (topic, narration and scene_plan). It renders on the server and the finished video appears here for review before anything is uploaded.',
+            'One tap picks a "did you know" topic, writes the script from Wikipedia facts, checks it, and renders it. Type a topic or place to choose your own.',
             style: TextStyle(color: studioMuted, height: 1.4),
           ),
           const SizedBox(height: 12),
           TextField(
-            controller: specController,
-            minLines: 6,
-            maxLines: 10,
-            keyboardType: TextInputType.multiline,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            decoration: const InputDecoration(labelText: 'Film specification JSON', alignLabelWithHint: true, border: OutlineInputBorder()),
+            controller: topicController,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(labelText: 'Topic (optional)', hintText: 'Leave empty for a surprise', border: OutlineInputBorder()),
           ),
-          const SizedBox(height: 10),
-          Row(children: [
-            OutlinedButton.icon(onPressed: busy ? null : useSample, icon: const Icon(Icons.auto_awesome_outlined), label: const Text('Use sample')),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: busy ? null : () => startRender(),
-                icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.movie_creation_outlined),
-                label: const Text('Render film'),
-                style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 14)),
-              ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: reviewScript,
+            onChanged: busy ? null : (value) => setState(() => reviewScript = value),
+            title: const Text('Review the script before rendering'),
+          ),
+          FilledButton.icon(
+            onPressed: busy ? null : generate,
+            icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.auto_awesome),
+            label: const Text('Make a film'),
+            style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
+          ),
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              title: const Text('Advanced: paste your own specification', style: TextStyle(color: studioMuted, fontSize: 14)),
+              children: [
+                TextField(
+                  controller: specController,
+                  minLines: 6,
+                  maxLines: 10,
+                  keyboardType: TextInputType.multiline,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  decoration: const InputDecoration(labelText: 'Film specification JSON', alignLabelWithHint: true, border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                Row(children: [
+                  OutlinedButton.icon(onPressed: busy ? null : useSample, icon: const Icon(Icons.description_outlined), label: const Text('Use sample')),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: busy ? null : () => startRender(),
+                      icon: const Icon(Icons.movie_creation_outlined),
+                      label: const Text('Render pasted spec'),
+                    ),
+                  ),
+                ]),
+              ],
             ),
-          ]),
+          ),
         ]),
       );
+
+  Widget draftCard() {
+    final current = draft!;
+    final scenes = current['scenes'] is List ? current['scenes'] as List : const [];
+    final warnings = current['warnings'] is List ? current['warnings'] as List : const [];
+    final publish = current['publish'] is Map ? current['publish'] as Map : const {};
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: cardDecoration,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(current['topic']?.toString() ?? 'Your film', style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 4),
+        Text('${scenes.length} scenes · facts from Wikipedia', style: const TextStyle(color: studioMuted)),
+        label('NARRATION'),
+        SelectableText(current['narration']?.toString() ?? '', style: const TextStyle(height: 1.5)),
+        label('YOUTUBE TITLE'),
+        Text(publish['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+        for (final warning in warnings) callout(warning.toString(), bad: false),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: busy ? null : renderDraft,
+          icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.movie_creation_outlined),
+          label: const Text('Render this film'),
+          style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton(
+              onPressed: busy ? null : generate,
+              child: Text(topicController.text.trim().isEmpty ? 'Another topic' : 'Write it again'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          TextButton(onPressed: busy ? null : () => setState(() => draft = null), child: const Text('Discard')),
+        ]),
+      ]),
+    );
+  }
 
   Widget progressCard({required String heading, String? detail, double? value}) => Container(
         padding: const EdgeInsets.all(16),
@@ -546,12 +646,16 @@ class _Engine2PageState extends State<Engine2Page> {
         reviewCard(controller)
       else if (preparing)
         progressCard(heading: 'Fetching the finished video', detail: 'Downloading it from the render. This can take a minute.')
+      else if (generating)
+        progressCard(heading: 'Writing the script', detail: 'Reading Wikipedia, writing the narration and checking every fact against the article. This takes about half a minute.')
       else if (rendering)
         progressCard(
           heading: 'Rendering your film',
           detail: run?['current_step']?.toString() ?? 'Waiting for the render to start...',
           value: progress != null && progress > 0 ? progress : null,
         )
+      else if (draft != null)
+        draftCard()
       else
         composeCard(),
       if (failure != null) callout(failure!),
