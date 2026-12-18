@@ -1,0 +1,483 @@
+"""One-tap Engine 2 scripts.
+
+Pick an evergreen topic, ground it in the Wikipedia article, have a Groq model write
+the narration, place every scene on the map from Wikipedia's coordinates (the model
+never supplies coordinates), and fact-check the draft before it reaches the renderer.
+
+The model can only see the article text we give it. Every sentence has to quote the
+supporting line of that text, and the quote must appear in the article word for word.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+import unicodedata
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from fastapi import APIRouter, Body, Depends, HTTPException
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.db import get_session
+from app.engine2 import validate_spec
+from app.engine2_topics import TOPICS
+from app.models import Engine2Topic
+from app.security import require_app_token
+
+router = APIRouter(prefix="/v1/engine2", dependencies=[Depends(require_app_token)])
+logger = logging.getLogger(__name__)
+
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+USER_AGENT = "SyncralEngine2/1.0 (https://github.com/capredbeard08/YAPSPAWN; personal project)"
+SCALES = {"close": 14.0, "region": 32.0, "wide": 70.0, "global": 120.0}
+MAX_SOURCE_CHARS = 9000
+MIN_SOURCE_CHARS = 600
+
+_WIKI_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests inject mocks
+_GROQ_TRANSPORT: httpx.AsyncBaseTransport | None = None
+_sleep = asyncio.sleep
+
+
+# --- Small helpers ---------------------------------------------------------
+
+def _norm(text: str) -> str:
+    """Case, accent and punctuation-insensitive form used to compare quotes."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return " ".join(re.sub(r"[^\w\s]", " ", text.casefold()).split())
+
+
+@lru_cache(maxsize=1)
+def _countries() -> frozenset[str]:
+    path = Path(__file__).parent / "data" / "engine2_countries.json"
+    return frozenset(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _clean_title(title: str) -> str:
+    title = re.sub(r"\s*\(.*?\)", "", title).strip()
+    return title[:28]
+
+
+def _safe_wiki_title(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.replace("|", " ").strip()
+    return value[:120] if value else None
+
+
+def _wiki_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        timeout=httpx.Timeout(20.0),
+        transport=_WIKI_TRANSPORT,
+    )
+
+
+# --- Wikipedia ---------------------------------------------------------------
+
+async def _wiki_get(client: httpx.AsyncClient, params: dict):
+    try:
+        response = await client.get(WIKI_API, params={"format": "json", "formatversion": "2", **params})
+    except httpx.HTTPError:
+        raise HTTPException(502, "Wikipedia could not be reached just now. Try again in a minute.")
+    if not response.is_success:
+        raise HTTPException(502, f"Wikipedia returned HTTP {response.status_code}.")
+    return response.json()
+
+
+async def find_article(client: httpx.AsyncClient, text: str) -> str:
+    """Resolve something the user typed to an English Wikipedia article title."""
+    data = await _wiki_get(client, {"action": "opensearch", "search": text, "limit": "1", "namespace": "0"})
+    try:
+        return data[1][0]
+    except (IndexError, TypeError, KeyError):
+        raise HTTPException(422, f'I could not find a Wikipedia article for "{text}". Try a place, river, mountain or country.')
+
+
+async def fetch_source(client: httpx.AsyncClient, title: str) -> dict | None:
+    """Return the article's title, plain text and main coordinates, or None if unusable."""
+    data = await _wiki_get(client, {
+        "action": "query", "titles": title, "redirects": "1", "prop": "extracts|coordinates",
+        "explaintext": "1", "exlimit": "1", "exsectionformat": "plain", "coprimary": "primary", "colimit": "1",
+    })
+    pages = (data.get("query") or {}).get("pages") or []
+    page = next((p for p in pages if not p.get("missing") and not p.get("invalid")), None)
+    if page is None:
+        return None
+    text = (page.get("extract") or "").strip()
+    if len(text) < MIN_SOURCE_CHARS:
+        return None
+    if len(text) > MAX_SOURCE_CHARS:
+        cut = text.rfind("\n", 0, MAX_SOURCE_CHARS)
+        text = text[: cut if cut > MAX_SOURCE_CHARS // 2 else MAX_SOURCE_CHARS]
+    coords = (page.get("coordinates") or [{}])[0]
+    point = (coords["lon"], coords["lat"]) if "lon" in coords and "lat" in coords else None
+    return {"title": page["title"], "text": text, "point": point}
+
+
+async def resolve_places(client: httpx.AsyncClient, titles: set[str]) -> dict[str, tuple[float, float, str]]:
+    """Map each requested article title to (lon, lat, final title) using Wikipedia's coordinates."""
+    wanted = sorted({t for t in titles if t})
+    found: dict[str, tuple[float, float, str]] = {}
+    for start in range(0, len(wanted), 40):
+        batch = wanted[start:start + 40]
+        data = await _wiki_get(client, {
+            "action": "query", "titles": "|".join(batch), "redirects": "1",
+            "prop": "coordinates", "coprimary": "primary", "colimit": "max",
+        })
+        query = data.get("query") or {}
+        alias: dict[str, str] = {}
+        for entry in (query.get("normalized") or []) + (query.get("redirects") or []):
+            alias[entry["from"]] = entry["to"]
+        by_title = {}
+        for page in query.get("pages") or []:
+            coords = (page.get("coordinates") or [{}])[0]
+            if page.get("missing") or "lon" not in coords or "lat" not in coords:
+                continue
+            by_title[page["title"]] = (float(coords["lon"]), float(coords["lat"]), page["title"])
+        for original in batch:
+            final = original
+            for _ in range(3):  # normalized, then redirected
+                final = alias.get(final, final)
+            if final in by_title:
+                found[original] = by_title[final]
+    return found
+
+
+# --- Topic choice --------------------------------------------------------------
+
+async def _used_keys(session: AsyncSession) -> set[str]:
+    return set((await session.scalars(select(Engine2Topic.key))).all())
+
+
+async def _mark_used(session: AsyncSession, key: str, title: str) -> None:
+    if await session.get(Engine2Topic, key) is None:
+        session.add(Engine2Topic(key=key, title=title[:255]))
+    await session.commit()
+
+
+async def _reset_used(session: AsyncSession) -> None:
+    await session.execute(delete(Engine2Topic))
+    await session.commit()
+
+
+async def next_topics(session: AsyncSession, count: int = 3) -> list[str]:
+    """Unused evergreen topics in random order; starts the list again once all are used."""
+    used = await _used_keys(session)
+    await session.rollback()  # free the pooled connection before slow network calls
+    fresh = [t for t in TOPICS if t.casefold() not in used]
+    if not fresh:
+        await _reset_used(session)
+        fresh = list(TOPICS)
+    random.shuffle(fresh)
+    return fresh[:count]
+
+
+# --- Groq ----------------------------------------------------------------------
+
+SYSTEM_PROMPT = (
+    "You write narration for short vertical map documentaries in a 'did you know' style, about 40 seconds long. "
+    "You may use ONLY facts that are stated in the SOURCE text you are given. Never add facts from memory. "
+    "Reply with one JSON object and nothing else."
+)
+
+USER_PROMPT = """TOPIC: {topic}
+
+SOURCE (English Wikipedia article "{title}"):
+\"\"\"
+{source}
+\"\"\"
+
+Write the film.
+Rules:
+- 6 to 8 sentences, 85 to 115 words in total. Plain spoken English. No markdown, no emojis, no digits: write every number as words, for example "two hundred and forty".
+- Sentence 1 opens with a surprising fact from the SOURCE (do not start with "Did you know"). The last sentence is a memorable closing line.
+- Every sentence must be true according to the SOURCE. For each sentence give "source_quote": an excerpt of 5 to 25 words copied EXACTLY from the SOURCE that supports it. Only the first and last sentence may use null, and only if they make no factual claim.
+- Each sentence becomes one map scene. "center" is the English Wikipedia article title of a real place named in the SOURCE that the scene is about (a town, river, lake, region, country). "scale" is one of: close, region, wide, global. "country" is the common English name of one country if the scene is mostly inside it, else null. "labels" is up to two Wikipedia article titles of places to label on the map. "arrow_from" and "arrow_to" are Wikipedia article titles of two places for a flow or journey, else null.
+- "title" is a heading of 2 to 4 words, at most 24 characters.
+- "youtube": "title" (at most 80 characters), "description" (two sentences, at most 300 characters), "hashtags" (3 to 5 words, no spaces, no # sign), "tags" (up to 8 short search terms).
+
+JSON shape:
+{{"sentences": [{{"text": "...", "source_quote": "...", "title": "...", "center": "...", "scale": "region", "country": null, "labels": [], "arrow_from": null, "arrow_to": null}}],
+  "youtube": {{"title": "...", "description": "...", "hashtags": ["..."], "tags": ["..."]}}}}"""
+
+
+def build_messages(topic: str, source: dict) -> list[dict]:
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": USER_PROMPT.format(topic=topic, title=source["title"], source=source["text"])},
+    ]
+
+
+def _parse_json(content: str) -> dict:
+    content = content.strip()
+    if content.startswith("```"):
+        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content)
+    data = json.loads(content)
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    return data
+
+
+async def call_groq(messages: list[dict]) -> dict:
+    if not settings.groq_api_key:
+        raise HTTPException(424, "Script writing is not set up on the server yet: GROQ_API_KEY is missing.")
+    models = [m for m in (settings.groq_model, settings.groq_fallback_model) if m]
+    last = "no model configured"
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {settings.groq_api_key}"},
+        timeout=httpx.Timeout(20.0, read=90.0),
+        transport=_GROQ_TRANSPORT,
+    ) as client:
+        for model in models:
+            for attempt in range(2):
+                body = {
+                    "model": model, "messages": messages, "temperature": 0.4,
+                    "max_completion_tokens": 6000, "response_format": {"type": "json_object"},
+                }
+                if attempt == 0 and "gpt-oss" in model:
+                    body["reasoning_effort"] = "low"
+                try:
+                    response = await client.post(GROQ_URL, json=body)
+                except httpx.HTTPError as exc:
+                    last = f"{model}: {type(exc).__name__}"
+                    break
+                if response.status_code == 401:
+                    raise HTTPException(424, "Groq rejected the API key. Check GROQ_API_KEY on the server.")
+                if response.status_code == 400 and attempt == 0 and "reasoning" in response.text.lower():
+                    continue  # that model does not take reasoning_effort; retry without it
+                if response.status_code in (429, 500, 502, 503):
+                    last = f"{model}: HTTP {response.status_code}"
+                    await _sleep(1)
+                    break  # try the fallback model
+                if not response.is_success:
+                    last = f"{model}: HTTP {response.status_code}"
+                    break
+                try:
+                    return _parse_json(response.json()["choices"][0]["message"]["content"])
+                except (KeyError, IndexError, ValueError, TypeError):
+                    last = f"{model}: unreadable answer"
+                    continue
+    logger.warning("Groq failed: %s", last)
+    raise HTTPException(502, f"The script writer is unavailable right now ({last}). Try again in a minute.")
+
+
+# --- Checking and building ----------------------------------------------------
+
+def check_draft(draft: dict, source_text: str) -> list[str]:
+    """Return a list of problems; an empty list means the draft passed the fact checks."""
+    problems: list[str] = []
+    sentences = draft.get("sentences")
+    if not isinstance(sentences, list) or not 5 <= len(sentences) <= 9:
+        return ["Provide between 6 and 8 sentences in the sentences list."]
+    source = _norm(source_text)
+    unquoted = 0
+    words = 0
+    for index, item in enumerate(sentences, start=1):
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
+            problems.append(f"Sentence {index} needs a text.")
+            continue
+        text = item["text"].strip()
+        count = len(text.split())
+        words += count
+        if re.search(r"\d", text):
+            problems.append(f"Sentence {index} contains digits; write numbers as words.")
+        if not 5 <= count <= 40:
+            problems.append(f"Sentence {index} should be 5 to 40 words long.")
+        quoted = item.get("source_quote")
+        if quoted is None or (isinstance(quoted, str) and not quoted.strip()):
+            unquoted += 1
+            if index not in (1, len(sentences)):
+                problems.append(f"Sentence {index} needs a source_quote copied exactly from the SOURCE.")
+        elif not isinstance(quoted, str) or len(quoted.split()) < 4 or _norm(quoted) not in source:
+            problems.append(f'Sentence {index}: the source_quote was not found word for word in the SOURCE: "{str(quoted)[:80]}".')
+    if not 70 <= words <= 135:
+        problems.append(f"The narration has {words} words; it must be 85 to 115.")
+    if unquoted > 2:
+        problems.append("Only the first and last sentence may have a null source_quote.")
+    return problems
+
+
+def _titles_in(draft: dict) -> set[str]:
+    titles: set[str] = set()
+    for item in draft.get("sentences", []):
+        for key in ("center", "arrow_from", "arrow_to"):
+            title = _safe_wiki_title(item.get(key))
+            if title:
+                titles.add(title)
+        for label in item.get("labels") or []:
+            title = _safe_wiki_title(label)
+            if title:
+                titles.add(title)
+    return titles
+
+
+def _title_case_hashtag(word: str) -> str:
+    word = re.sub(r"[^\w]", "", word)
+    return "#" + word if word else ""
+
+
+def _publish_block(draft: dict, topic_title: str, source_title: str) -> dict:
+    youtube = draft.get("youtube") if isinstance(draft.get("youtube"), dict) else {}
+    title = str(youtube.get("title") or "").strip()[:100] or f"{topic_title}: did you know?"
+    summary = str(youtube.get("description") or "").strip()[:400]
+    hashtags = []
+    for tag in youtube.get("hashtags") or []:
+        formatted = _title_case_hashtag(str(tag))
+        if formatted and formatted.lower() not in {h.lower() for h in hashtags}:
+            hashtags.append(formatted)
+    for required in ("#Shorts", "#Geography"):
+        if required.lower() not in {h.lower() for h in hashtags}:
+            hashtags.append(required)
+    hashtags = hashtags[:6]
+    description = "\n\n".join(part for part in (
+        summary,
+        f'Facts from Wikipedia: "{source_title}" (CC BY-SA 4.0).',
+        " ".join(hashtags),
+    ) if part)
+    tags: list[str] = []
+    for tag in [topic_title, *(youtube.get("tags") or []), "geography", "map documentary"]:
+        tag = str(tag).strip()
+        if tag and len(tag) <= 30 and tag.lower() not in {t.lower() for t in tags}:
+            tags.append(tag)
+    return {"title": title, "description": description, "tags": tags[:10]}
+
+
+def build_spec(draft: dict, source: dict, places: dict[str, tuple[float, float, str]], topic_title: str) -> tuple[dict, list[str], list[str]]:
+    """Return (spec, warnings, problems). Problems mean the draft must be rewritten."""
+    sentences = draft["sentences"]
+    warnings: list[str] = []
+    scenes: list[dict] = []
+    previous_focus = None
+    placed = 0
+    for index, item in enumerate(sentences, start=1):
+        center = places.get(_safe_wiki_title(item.get("center")) or "")
+        if center is None and source["point"] is not None and index == 1:
+            center = (source["point"][0], source["point"][1], source["title"])
+        if center is not None:
+            focus = {"lon": round(center[0], 3), "lat": round(center[1], 3)}
+            placed += 1
+        elif previous_focus is not None:
+            focus = dict(previous_focus)
+            warnings.append(f"Scene {index}: the map position was not found, so it stays where the previous scene was.")
+        else:
+            focus = None
+        scale = item.get("scale") if item.get("scale") in SCALES else "region"
+        scene: dict = {"narration_excerpt": item["text"].strip()}
+        if focus is not None:
+            focus["span"] = SCALES[scale]
+            scene["focus"] = focus
+            previous_focus = focus
+        title = str(item.get("title") or "").strip()
+        if title:
+            scene["title"] = title[:26].rsplit(" ", 1)[0] if len(title) > 26 else title
+        country = item.get("country")
+        if isinstance(country, str) and country in _countries():
+            scene["country"] = country
+        labels = []
+        for label in (item.get("labels") or [])[:2]:
+            spot = places.get(_safe_wiki_title(label) or "")
+            if spot is not None and focus is not None:
+                labels.append({"text": _clean_title(spot[2]), "lon": round(spot[0], 3), "lat": round(spot[1] + focus["span"] * 0.03, 3)})
+        if labels:
+            scene["labels"] = labels
+        start, end = places.get(_safe_wiki_title(item.get("arrow_from")) or ""), places.get(_safe_wiki_title(item.get("arrow_to")) or "")
+        if start is not None and end is not None and start[:2] != end[:2]:
+            scene["arrows"] = [{"from": [round(start[0], 3), round(start[1], 3)], "dest": [round(end[0], 3), round(end[1], 3)], "bend": 0.12}]
+        scenes.append(scene)
+    if scenes and "focus" not in scenes[0]:
+        first_focus = next((s["focus"] for s in scenes if "focus" in s), None)
+        if first_focus is not None:
+            scenes[0]["focus"] = dict(first_focus)
+    problems = []
+    if placed < max(4, len(sentences) // 2):
+        problems.append("Too few scenes could be placed on the map. Choose centers that are real Wikipedia places with coordinates, such as towns, rivers, lakes and countries named in the SOURCE.")
+    if any("focus" not in scene for scene in scenes):
+        problems.append("Some scenes have no usable center.")
+    if problems:
+        return {}, warnings, problems
+    scenes[-1]["source"] = "Source: Wikipedia"
+    narration = " ".join(item["text"].strip() for item in sentences)
+    words = len(narration.split())
+    spec = {
+        "topic": topic_title,
+        "narration": narration,
+        "scene_plan": {"duration": round(words / 2.4), "size": [1080, 1920], "fps": 30, "scenes": scenes},
+        "publish": _publish_block(draft, topic_title, source["title"]),
+    }
+    return spec, warnings, []
+
+
+# --- Orchestration --------------------------------------------------------------
+
+async def _write_film(client: httpx.AsyncClient, source: dict, topic_title: str) -> tuple[dict, list[str]]:
+    messages = build_messages(topic_title, source)
+    problems: list[str] = []
+    for round_number in range(2):
+        draft = await call_groq(messages)
+        problems = check_draft(draft, source["text"])
+        warnings: list[str] = []
+        if not problems:
+            places = await resolve_places(client, _titles_in(draft) | {source["title"]})
+            spec, warnings, problems = build_spec(draft, source, places, topic_title)
+            if not problems:
+                try:
+                    validate_spec(spec)
+                except HTTPException as exc:
+                    problems = [str(exc.detail)]
+        if not problems:
+            return spec, warnings
+        logger.info("Engine 2 draft rejected (round %s): %s", round_number + 1, problems[:3])
+        messages = messages + [
+            {"role": "assistant", "content": json.dumps(draft, ensure_ascii=False)},
+            {"role": "user", "content": "That draft failed these checks:\n- " + "\n- ".join(problems[:6]) + "\nReturn the complete corrected JSON again."},
+        ]
+    raise ValueError("; ".join(problems[:3]))
+
+
+async def generate(session: AsyncSession, requested: str | None) -> dict:
+    async with _wiki_client() as client:
+        if requested:
+            candidates = [await find_article(client, requested)]
+            await session.rollback()
+        else:
+            candidates = await next_topics(session)
+        failures: list[str] = []
+        for candidate in candidates:
+            source = await fetch_source(client, candidate)
+            if source is None:
+                failures.append(f"{candidate}: no usable Wikipedia text")
+                continue
+            topic_title = source["title"]
+            try:
+                spec, warnings = await _write_film(client, source, topic_title)
+            except ValueError as exc:
+                failures.append(f"{topic_title}: {exc}")
+                continue
+            if not requested:
+                await _mark_used(session, candidate.casefold(), topic_title)
+            return {
+                "topic": topic_title,
+                "source_title": source["title"],
+                "source_url": "https://en.wikipedia.org/wiki/" + quote(source["title"].replace(" ", "_")),
+                "narration": spec["narration"],
+                "scenes": [{"title": s.get("title", ""), "text": s["narration_excerpt"]} for s in spec["scene_plan"]["scenes"]],
+                "publish": spec["publish"],
+                "spec": spec,
+                "warnings": warnings,
+            }
+    raise HTTPException(502, "I could not write a script that passed the fact checks. " + " | ".join(failures[:3]))
+
+
+@router.post("/generate")
+async def generate_film(payload: dict = Body(default_factory=dict), session: AsyncSession = Depends(get_session)):
+    topic = str(payload.get("topic") or "").strip()[:120] or None
+    return await generate(session, topic)
