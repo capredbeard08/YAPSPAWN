@@ -124,3 +124,11 @@ class OwnerSession(Base):
     owner_email: Mapped[str] = mapped_column(String(320))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Engine2Topic(Base):
+    """A one-tap Engine 2 topic that has already been written, so it is not repeated."""
+    __tablename__ = "engine2_topics"
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
