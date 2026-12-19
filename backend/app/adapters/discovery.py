@@ -3,19 +3,19 @@ import httpx
 from app.config import settings
 from app.adapters.twitch import TwitchUnavailable, search_twitch_channels
 
-async def search_creators(query: str) -> list[dict]:
+async def search_creators(query: str, include_stats: bool = True) -> list[dict]:
     if not settings.youtube_api_key and not (settings.twitch_client_id and settings.twitch_client_secret):
         raise RuntimeError("Creator search needs YOUTUBE_API_KEY or Twitch app credentials; channels can still be added manually.")
     rows=[]
     if settings.youtube_api_key:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with httpx.AsyncClient(timeout=12) as client:
             response=await client.get("https://www.googleapis.com/youtube/v3/search",params={"part":"snippet","type":"channel","q":query[:80],"maxResults":25,"key":settings.youtube_api_key})
             response.raise_for_status()
             items=response.json().get("items",[])
             channel_ids=[str((item.get("id") or {}).get("channelId") or "") for item in items]
             stats_by_id={}
             valid_ids=[channel_id for channel_id in channel_ids if channel_id]
-            if valid_ids:
+            if valid_ids and include_stats:
                 try:
                     stats_response=await client.get(
                         "https://www.googleapis.com/youtube/v3/channels",
@@ -80,10 +80,10 @@ DISCOVERY_TERMS=[
 async def discover_many():
     if not settings.youtube_api_key and not (settings.twitch_client_id and settings.twitch_client_secret): return []
     import asyncio
-    semaphore=asyncio.Semaphore(3)
+    semaphore=asyncio.Semaphore(12)
     async def one(term):
         async with semaphore:
-            try: return await search_creators(term)
+            try: return await search_creators(term, include_stats=False)
             except Exception: return []
     groups=await asyncio.gather(*(one(term) for term in DISCOVERY_TERMS))
     merged=[]; seen=set()

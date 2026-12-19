@@ -30,3 +30,7 @@ All video acquisition, analysis and rendering run on the cloud worker. The phone
 ## Release status
 
 The APK workflow produces an internal test artifact. Dedicated release signing, a real device test, a real video end-to-end test and a real Postiz draft/publish test are still required before calling this production-ready.
+
+## Engine 2
+
+The Syncral studio includes an Engine 2 launch handoff and recent-build monitor. Paste a valid `film_spec_json` object in the app, copy it, then submit it through the Engine 2 GitHub Actions workflow controls. Rendering runs in GitHub Actions; the phone remains a control and review client.

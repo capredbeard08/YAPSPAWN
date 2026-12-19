@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'clip_review.dart';
+import 'engine2_page.dart';
 import 'studio_pages.dart';
 import 'app_events.dart';
 
@@ -193,7 +194,9 @@ class Api {
     late http.Response response;
     switch (method) {
       case 'POST':
-        response = await http.post(uri, headers: headers, body: jsonEncode(body));
+        response = await http
+            .post(uri, headers: headers, body: body == null ? null : jsonEncode(body))
+            .timeout(const Duration(seconds: 120));
         break;
       default:
         response = await _getWithWakeRetry(uri, headers: headers);
@@ -456,6 +459,7 @@ class _DashboardState extends State<Dashboard> {
   late final Api api = Api(widget.token);
   int tab = 0;
   bool loading = false;
+  bool discovering = false;
   String? error;
   Map<String, dynamic> overview = {};
   Map<String, dynamic> capabilities = {};
@@ -538,6 +542,39 @@ class _DashboardState extends State<Dashboard> {
       method: 'POST',
     );
     await refresh();
+  }
+
+  Future<void> expandDiscoveryPool() async {
+    if (discovering) return;
+    setState(() => discovering = true);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      const SnackBar(
+        duration: Duration(minutes: 2),
+        content: Text('Scanning YouTube creator categories. This can take a little while…'),
+      ),
+    );
+    try {
+      final result = await api
+          .request('/v1/discovery/expand', method: 'POST')
+          .timeout(const Duration(seconds: 120));
+      await refresh();
+      if (!mounted) return;
+      final added = result is Map ? result['added'] ?? 0 : 0;
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Discovery finished. Added $added new creators.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(content: Text('Creator discovery failed: ${e.toString().replaceFirst('Exception: ', '')}')),
+      );
+    } finally {
+      if (mounted) setState(() => discovering = false);
+    }
   }
 
   Future<void> searchCreators(String query) async {
@@ -795,22 +832,31 @@ class _DashboardState extends State<Dashboard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Quick clip', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                const Text('Automatic discovery', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 4),
-                const Text('Drop a video link into your processing queue.',
+                const Text('Build your incoming feed from creators. Pasting a video link is optional.',
                     style: TextStyle(color: Color(0xFF9A9DA8), fontSize: 12)),
                 const SizedBox(height: 12),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: showQueueDialog,
-                    icon: const Icon(Icons.add_link_rounded),
-                    label: const Text('Queue a video'),
+                    onPressed: () => setState(() => tab = 2),
+                    icon: const Icon(Icons.explore_rounded),
+                    label: const Text('Explore creators'),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFFB8FF00),
                       foregroundColor: const Color(0xFF08090B),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => setState(() => tab = 5),
+                    icon: const Icon(Icons.auto_awesome_rounded),
+                    label: const Text('Configure automatic monitoring'),
                   ),
                 ),
               ],
@@ -859,15 +905,34 @@ class _DashboardState extends State<Dashboard> {
               const Expanded(
                   child: Text('Creators',
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
-              IconButton(onPressed: showAddCreatorDialog, icon: const Icon(Icons.person_add_alt_1)),
+              IconButton(
+                tooltip: 'Add a creator manually',
+                onPressed: showAddCreatorDialog,
+                icon: const Icon(Icons.person_add_alt_1),
+              ),
             ],
           ),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: discovering ? null : expandDiscoveryPool,
+              icon: discovering
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome_rounded),
+              label: Text(discovering ? 'Scanning creator network…' : 'Expand creator discovery'),
+            ),
+          ),
+          const SizedBox(height: 10),
           CreatorSearch(onSearch: searchCreators),
           const SizedBox(height: 10),
           if (creators.isEmpty)
             const Padding(
               padding: EdgeInsets.all(22),
-              child: Text('No creators registered yet. Add one or search discovery.'),
+              child: Text('No creators yet. Expand discovery, search by topic, or add one manually.'),
             ),
           for (final raw in creators)
             Card(
@@ -898,13 +963,20 @@ class _DashboardState extends State<Dashboard> {
               const Expanded(
                   child: Text('Content library',
                       style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800))),
-              IconButton(onPressed: showQueueDialog, icon: const Icon(Icons.add)),
+              Tooltip(
+                message: 'Optional: add a video link manually',
+                child: TextButton.icon(
+                  onPressed: showQueueDialog,
+                  icon: const Icon(Icons.link_rounded, size: 18),
+                  label: const Text('Add manually'),
+                ),
+              ),
             ],
           ),
           if (jobs.isEmpty)
             const Padding(
               padding: EdgeInsets.all(22),
-              child: Text('Nothing in the queue yet. Queue a video to start.'),
+              child: Text('No clips yet. Discover creators to build your incoming feed. Adding a video link remains optional.'),
             ),
           for (final raw in jobs)
             Card(
@@ -1001,6 +1073,7 @@ class _DashboardState extends State<Dashboard> {
                     )),
                   ),
                   AutonomyPage(apiBase: apiBase, token: widget.token),
+                  Engine2Page(apiBase: apiBase, token: widget.token),
                 ],
               ),
         bottomNavigationBar: NavigationBar(
@@ -1008,6 +1081,7 @@ class _DashboardState extends State<Dashboard> {
           indicatorColor: const Color(0xFFB8FF00).withOpacity(.16),
           selectedIndex: tab,
           onDestinationSelected: (value) => setState(() => tab = value),
+          labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
           destinations: const [
             NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
             NavigationDestination(icon: Icon(Icons.query_stats_outlined), selectedIcon: Icon(Icons.query_stats_rounded), label: 'Analytics'),
@@ -1015,6 +1089,7 @@ class _DashboardState extends State<Dashboard> {
             NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library_rounded), label: 'Content'),
             NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded), label: 'Publish'),
             NavigationDestination(icon: Icon(Icons.smart_toy_outlined), selectedIcon: Icon(Icons.smart_toy_rounded), label: 'Autonomy'),
+            NavigationDestination(icon: Icon(Icons.public_outlined), selectedIcon: Icon(Icons.public_rounded), label: 'Engine 2'),
           ],
         ),
       );
