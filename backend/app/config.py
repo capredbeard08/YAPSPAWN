@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     github_engine2_ref: str = "engine2-sync-fix"
     github_engine2_workflow: str = "engine2-render.yml"
     engine2_cache_dir: str = "/tmp/syncral-engine2"
+    engine2_watermark_text: str = ""
+    engine2_watermark_opacity: float = 0.28
+    engine2_watermark_position: str = "top-left"
+    engine2_tick_token: str = ""
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
     groq_fallback_model: str = "openai/gpt-oss-20b"
