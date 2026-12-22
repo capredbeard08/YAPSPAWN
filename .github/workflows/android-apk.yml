@@ -21,6 +21,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build-apk:
+    env:
+      KEYSTORE_BACKUP_PASSPHRASE: ${{ secrets.KEYSTORE_BACKUP_PASSPHRASE }}
+      SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -34,10 +37,16 @@ jobs:
           cache: true
       # Cache is scoped to this workflow's base branch; restore the exact Dec 11 key.
       - name: Restore existing Syncral signing key
+        id: keycache
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
           key: syncral-android-debug-keystore-v1
+      - name: Rebuild the signing key from the backup secret (only if the cache was empty)
+        if: steps.keycache.outputs.cache-hit != 'true' && env.SIGNING_KEYSTORE_B64 != ''
+        run: |
+          mkdir -p "$HOME/.android"
+          printf '%s' "$SIGNING_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
       - name: Verify existing signing key
         run: |
           test -f "$HOME/.android/debug.keystore" || { echo "Existing Syncral signing key was not restored; refusing to create a new key."; exit 1; }
@@ -45,6 +54,19 @@ jobs:
           EXPECTED="FA:D5:83:B3:32:F5:88:59:52:CA:9A:7E:AF:DD:76:01:23:38:56:B7"
           echo "Restored signing SHA-1: $ACTUAL"
           test "$ACTUAL" = "$EXPECTED" || { echo "Signing key mismatch; refusing to build."; exit 1; }
+      - name: Export an encrypted copy of the signing key
+        if: env.KEYSTORE_BACKUP_PASSPHRASE != ''
+        continue-on-error: true
+        run: |
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$HOME/.android/debug.keystore" -out "$RUNNER_TEMP/syncral-signing-key.enc" -pass env:KEYSTORE_BACKUP_PASSPHRASE
+      - name: Keep the encrypted signing key backup
+        if: env.KEYSTORE_BACKUP_PASSPHRASE != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: syncral-signing-key-backup
+          path: ${{ runner.temp }}/syncral-signing-key.enc
+          retention-days: 90
       - name: Generate Android project files
         run: |
           mkdir -p /tmp/syncral-android

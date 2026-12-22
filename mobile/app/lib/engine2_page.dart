@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import 'engine2_batch.dart';
 import 'engine2_sample.dart';
 import 'studio_pages.dart' show studioLime, studioMuted, studioPanel;
 
@@ -38,6 +42,10 @@ class _Engine2PageState extends State<Engine2Page> {
   String privacy = 'private';
   bool busy = false, rendering = false, preparing = false, uploading = false, polling = false;
   bool generating = false, reviewScript = true;
+  bool scouting = false, sharing = false, checkingUploads = false;
+  String lastTopic = '', lastNarration = '';
+  Map<String, dynamic>? scoutResult;
+  Map<String, dynamic>? uploadCheck;
 
   Map<String, String> get headers => {'Accept': 'application/json', 'Authorization': 'Bearer ${widget.token}'};
 
@@ -173,6 +181,9 @@ class _Engine2PageState extends State<Engine2Page> {
     final spec = ready ?? parseSpec();
     if (spec == null) return;
     applyPublishBlock(spec);
+    lastTopic = (spec['topic'] ?? '').toString();
+    lastNarration = (spec['narration'] ?? '').toString();
+    scoutResult = null;
     await closeReview();
     if (!mounted) return;
     setState(() { busy = true; error = null; failure = null; notice = null; uploaded = null; run = null; runId = null; });
@@ -348,6 +359,118 @@ class _Engine2PageState extends State<Engine2Page> {
     }
   }
 
+  Future<void> scout() async {
+    final topic = lastTopic.isNotEmpty ? lastTopic : title.text.trim();
+    if (topic.isEmpty) {
+      setState(() => error = 'Type a title first so the scout knows the topic.');
+      return;
+    }
+    setState(() { scouting = true; error = null; });
+    try {
+      final result = await api('/v1/engine2/scout', body: {'topic': topic, 'narration': lastNarration}, timeout: const Duration(seconds: 120));
+      if (mounted) setState(() => scoutResult = Map<String, dynamic>.from(result as Map));
+    } catch (e) {
+      if (mounted) setState(() => error = message(e));
+    } finally {
+      if (mounted) setState(() => scouting = false);
+    }
+  }
+
+  void useTitle(String value) => setState(() => title.text = value);
+
+  void useHashtagsAndTags(Map<String, dynamic> options) {
+    final hashtags = (options['hashtags'] as List? ?? const []).map((h) => h.toString()).toList();
+    final newTags = (options['tags'] as List? ?? const []).map((t) => t.toString()).toList();
+    var text = description.text;
+    final missing = hashtags.where((h) => !text.contains(h)).toList();
+    if (missing.isNotEmpty) text = '${text.trimRight()}\n${missing.join(' ')}';
+    setState(() {
+      description.text = text;
+      if (newTags.isNotEmpty) tags.text = newTags.join(', ');
+    });
+  }
+
+  Future<File> download(String path, String fileName) async {
+    final response = await http.get(Uri.parse('${widget.apiBase}$path'), headers: headers).timeout(const Duration(minutes: 4));
+    if (response.statusCode != 200) {
+      var detail = 'Server returned HTTP ${response.statusCode}';
+      try {
+        final data = jsonDecode(response.body);
+        if (data is Map && data['detail'] is String) detail = data['detail'] as String;
+      } catch (_) {
+        // Keep the generic message.
+      }
+      throw Exception(detail);
+    }
+    final folder = await getTemporaryDirectory();
+    final file = File('${folder.path}/$fileName');
+    await file.writeAsBytes(response.bodyBytes);
+    return file;
+  }
+
+  Future<void> shareFile(String path, String fileName, String mime, String text) async {
+    setState(() { sharing = true; error = null; });
+    try {
+      final file = await download(path, fileName);
+      await Share.shareXFiles([XFile(file.path, mimeType: mime)], text: text);
+    } catch (e) {
+      if (mounted) setState(() => error = message(e));
+    } finally {
+      if (mounted) setState(() => sharing = false);
+    }
+  }
+
+  Future<void> checkUploads() async {
+    final ok = await confirm('Check public uploads?', 'This uploads a 2-second test video to your channel as unlisted, to see what visibility YouTube allows. You can delete it afterwards in YouTube Studio.', 'Run test');
+    if (!ok) return;
+    setState(() { checkingUploads = true; error = null; uploadCheck = null; });
+    try {
+      final result = await api('/v1/engine2/upload-test', body: {if (selectedChannel != null) 'channel_id': selectedChannel}, timeout: const Duration(minutes: 3));
+      if (mounted) setState(() => uploadCheck = Map<String, dynamic>.from(result as Map));
+    } catch (e) {
+      if (mounted) setState(() => error = message(e));
+    } finally {
+      if (mounted) setState(() => checkingUploads = false);
+    }
+  }
+
+  void openBatch() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Engine2BatchPage(api: api, channels: channels)));
+  }
+
+  Widget scoutPanel(Map<String, dynamic> result) {
+    final options = result['options'] is Map ? Map<String, dynamic>.from(result['options'] as Map) : <String, dynamic>{};
+    final titles = (options['titles'] as List? ?? const []).map((t) => t.toString()).toList();
+    final reference = result['reference'] is Map ? Map<String, dynamic>.from(result['reference'] as Map) : <String, dynamic>{};
+    final seen = <String>[];
+    for (final video in (reference['videos'] as List? ?? const []).take(3)) {
+      final item = video as Map;
+      seen.add('${item['title']} (${item['views']} views)');
+    }
+    final hasExtras = (options['hashtags'] as List? ?? const []).isNotEmpty || (options['tags'] as List? ?? const []).isNotEmpty;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: cardDecoration,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Title options (tap one to use it)', style: TextStyle(fontWeight: FontWeight.w800)),
+        for (final option in titles)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(option),
+            trailing: const Icon(Icons.check_circle_outline),
+            onTap: uploaded != null ? null : () => useTitle(option),
+          ),
+        if (hasExtras)
+          TextButton(onPressed: uploaded != null ? null : () => useHashtagsAndTags(options), child: const Text('Use the suggested hashtags and tags')),
+        if (seen.isNotEmpty) Text('Popular right now: ${seen.join('  |  ')}', style: const TextStyle(color: studioMuted, fontSize: 12, height: 1.4)),
+        const SizedBox(height: 4),
+        Text(result['note']?.toString() ?? '', style: const TextStyle(color: studioMuted, fontSize: 12)),
+      ]),
+    );
+  }
+
   BoxDecoration get cardDecoration => BoxDecoration(
         color: studioPanel,
         borderRadius: BorderRadius.circular(18),
@@ -398,6 +521,8 @@ class _Engine2PageState extends State<Engine2Page> {
             label: const Text('Make a film'),
             style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
           ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(onPressed: openBatch, icon: const Icon(Icons.calendar_month_outlined), label: const Text('Plan a week of films')),
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
             child: ExpansionTile(
@@ -425,6 +550,27 @@ class _Engine2PageState extends State<Engine2Page> {
                     ),
                   ),
                 ]),
+              ],
+            ),
+          ),
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              title: const Text('Tools: check public uploads', style: TextStyle(color: studioMuted, fontSize: 14)),
+              children: [
+                const Text(
+                  'YouTube keeps uploads private until a Google project passes its API audit. This test shows whether yours is affected.',
+                  style: TextStyle(color: studioMuted, height: 1.4),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: checkingUploads ? null : checkUploads,
+                  icon: checkingUploads ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_outlined),
+                  label: const Text('Run the upload test'),
+                ),
+                if (uploadCheck != null) callout('${uploadCheck!['message']}\n${uploadCheck!['cleanup']}', bad: uploadCheck!['public_uploads_allowed'] != true),
               ],
             ),
           ),
@@ -544,6 +690,13 @@ class _Engine2PageState extends State<Engine2Page> {
       ),
       const SizedBox(height: 10),
       TextField(controller: tags, enabled: uploaded == null, decoration: const InputDecoration(labelText: 'Tags', helperText: 'Separate tags with commas')),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(
+        onPressed: scouting || uploaded != null ? null : scout,
+        icon: scouting ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.travel_explore_outlined),
+        label: const Text('Suggest titles from popular Shorts'),
+      ),
+      if (scoutResult != null) scoutPanel(scoutResult!),
       const SizedBox(height: 14),
       DropdownButtonFormField<String>(
         value: privacy,
@@ -555,6 +708,24 @@ class _Engine2PageState extends State<Engine2Page> {
         ],
         onChanged: uploaded != null ? null : (value) => setState(() => privacy = value ?? 'private'),
       ),
+      const SizedBox(height: 14),
+      Row(children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: sharing ? null : () => shareFile('/v1/engine2/runs/$runId/video', 'syncral-film-$runId.mp4', 'video/mp4', title.text.trim()),
+            icon: const Icon(Icons.ios_share_rounded),
+            label: const Text('Save / share'),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: sharing ? null : () => shareFile('/v1/engine2/runs/$runId/subtitles', 'syncral-film-$runId.srt', 'application/x-subrip', 'Subtitles for ${title.text.trim()}'),
+            icon: const Icon(Icons.subtitles_outlined),
+            label: const Text('Subtitles'),
+          ),
+        ),
+      ]),
       const SizedBox(height: 18),
       FilledButton.icon(
         onPressed: uploading || uploaded != null ? null : upload,
