@@ -18,7 +18,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -157,13 +157,77 @@ def validate_spec(spec: object) -> str:
     if spec.get("scene_plan") is not None:
         _check_scene_plan(narration, spec["scene_plan"])
     clean = {key: value for key, value in spec.items() if key != "publish"}  # publish details are for the app only
+    apply_watermark(clean)
     text = json.dumps(clean, ensure_ascii=False, separators=(",", ":"))
     if len(text) > MAX_INPUT_CHARS:
         raise _fail("The film specification is too large for a single render request.")
     return text
 
 
+
+def clean_text(value: object, limit: int) -> str:
+    """Single-line text with control characters removed, for fields typed by a person or written by the AI."""
+    text = re.sub(r"[\x00-\x1f\x7f]", " ", str(value or ""))
+    return re.sub(r"\s+", " ", text).strip()[:limit]
+
+WATERMARK_POSITIONS = {"top-left", "top-right", "bottom-left", "bottom-right", "center"}
+
+
+def apply_watermark(spec: dict) -> None:
+    """Add the channel's faint watermark to a scene plan when one is configured. Never overrides the spec's own."""
+    text = (settings.engine2_watermark_text or "").strip()[:40]
+    plan = spec.get("scene_plan")
+    if not text or not isinstance(plan, dict) or "watermark" in plan:
+        return
+    position = settings.engine2_watermark_position if settings.engine2_watermark_position in WATERMARK_POSITIONS else "top-left"
+    opacity = min(0.6, max(0.05, float(settings.engine2_watermark_opacity)))
+    plan["watermark"] = {"text": text, "opacity": opacity, "position": position}
+
+
+def _srt_time(seconds: float) -> str:
+    millis = max(0, round(seconds * 1000))
+    hours, rest = divmod(millis, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    secs, millis = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+
+def build_srt(timing: dict, max_words: int = 7, max_seconds: float = 3.5) -> str:
+    """Subtitle cues from the renderer's measured word timestamps (the same timing the burned-in captions use)."""
+    words = [w for w in timing.get("words", []) if isinstance(w, dict) and str(w.get("word", "")).strip()]
+    cues, group = [], []
+    for word in words:
+        if group and (len(group) >= max_words or word["end"] - group[0]["start"] > max_seconds or word["start"] - group[-1]["end"] > 0.8):
+            cues.append(group)
+            group = []
+        group.append(word)
+    if group:
+        cues.append(group)
+    blocks = []
+    for index, cue in enumerate(cues, start=1):
+        text = " ".join(str(w["word"]).strip() for w in cue)
+        blocks.append(f"{index}\n{_srt_time(cue[0]['start'])} --> {_srt_time(max(cue[-1]['end'], cue[0]['start'] + 0.3))}\n{text}\n")
+    return "\n".join(blocks)
+
+
 # --- Render control ----------------------------------------------------------
+
+async def dispatch_render(client: httpx.AsyncClient, text: str) -> int | None:
+    """Start the render workflow with the given compact spec; return the new run's id when GitHub shows it."""
+    since = datetime.now(timezone.utc) - timedelta(seconds=15)
+    response = await client.post(
+        _workflow_path() + "/dispatches",
+        json={"ref": settings.github_engine2_ref, "inputs": {"film_spec_json": text}},
+    )
+    _raise_for_github(response, "start the render")
+    for _ in range(6):  # GitHub needs a moment before the new run appears
+        await _sleep(2)
+        for run in await _dispatch_runs(client, per_page=5):
+            created = _parse_time(run.get("created_at"))
+            if created is not None and created >= since:
+                return run["id"]
+    return None
+
 
 @router.post("/render")
 async def start_render(payload: dict = Body(...)):
@@ -177,22 +241,7 @@ async def start_render(payload: dict = Body(...)):
                     "active_run_id": run["id"],
                     "detail": "A render is already running. Starting another cancels it.",
                 }
-        since = datetime.now(timezone.utc) - timedelta(seconds=15)
-        response = await client.post(
-            _workflow_path() + "/dispatches",
-            json={"ref": settings.github_engine2_ref, "inputs": {"film_spec_json": text}},
-        )
-        _raise_for_github(response, "start the render")
-        run_id = None
-        for _ in range(6):  # GitHub needs a moment before the new run appears
-            await _sleep(2)
-            for run in await _dispatch_runs(client, per_page=5):
-                created = _parse_time(run.get("created_at"))
-                if created is not None and created >= since:
-                    run_id = run["id"]
-                    break
-            if run_id is not None:
-                break
+        run_id = await dispatch_render(client, text)
     return {"started": True, "run_id": run_id, "ref": settings.github_engine2_ref}
 
 
@@ -254,6 +303,9 @@ def _extract(zip_path: Path, target: Path) -> None:
         with archive.open(member) as source, partial.open("wb") as destination:
             shutil.copyfileobj(source, destination, 1024 * 1024)
         partial.replace(target)
+        timing = next((name for name in archive.namelist() if name.endswith("caption-timing.json")), None)
+        if timing:
+            (target.parent / "caption-timing.json").write_bytes(archive.read(timing))
 
 
 async def _ensure_video(run_id: int) -> Path:
@@ -291,6 +343,21 @@ async def _ensure_video(run_id: int) -> Path:
                 zip_path.unlink(missing_ok=True)
         _prune_cache(keep=target.parent)
     return target
+
+
+@router.get("/runs/{run_id}/subtitles")
+async def get_subtitles(run_id: int):
+    path = await _ensure_video(run_id)
+    timing_path = path.parent / "caption-timing.json"
+    if not timing_path.is_file():
+        raise HTTPException(404, "This render has no caption timing to build subtitles from.")
+    try:
+        srt = build_srt(json.loads(timing_path.read_text(encoding="utf-8")))
+    except (ValueError, KeyError, TypeError):
+        srt = ""
+    if not srt:
+        raise HTTPException(404, "This render has no caption timing to build subtitles from.")
+    return PlainTextResponse(srt, media_type="text/plain; charset=utf-8")
 
 
 @router.post("/runs/{run_id}/prepare")
