@@ -78,7 +78,7 @@ def build_scene_plan(spec):
         last = dict(camera[-1]); last["t"] = duration
         camera.append(last)
 
-    return {
+    film = {
         "size": plan.get("size", [1080, 1920]),
         "fps": int(plan.get("fps", 30)),
         "duration": duration,
@@ -88,6 +88,17 @@ def build_scene_plan(spec):
         "captionY": float(plan.get("captionY", 0.71)),
         "captionSize": int(plan.get("captionSize", 50))
     }
+    # Optional faint channel watermark drawn on every frame. Off unless the plan asks for it.
+    mark = plan.get("watermark")
+    if isinstance(mark, dict) and str(mark.get("text", "")).strip():
+        position = mark.get("position")
+        film["watermark"] = {
+            "text": str(mark["text"]).strip()[:40],
+            "opacity": min(0.6, max(0.05, float(mark.get("opacity", 0.28)))),
+            "position": position if position in ("top-left", "top-right", "bottom-left", "bottom-right", "center") else "top-left",
+            "size": int(mark.get("size", 34))
+        }
+    return film
 
 
 def main():

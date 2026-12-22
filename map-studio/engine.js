@@ -161,6 +161,12 @@
     const vg = g.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, H * .75); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,10,16,.42)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
     const c = caps.find(c => t >= c[0] && t < c[1]);
     if (c) { g.save(); g.globalAlpha = clamp((t - c[0]) / .08); glowText(c[2], W / 2, H * (F.captionY || .71), F.captionSize || 50, { weight: 700 }); g.restore(); }
+    const wm = F.watermark;
+    if (wm && wm.text) {   // faint channel watermark, drawn last so it sits above everything
+      const left = /left$/.test(wm.position), right = /right$/.test(wm.position), pad = W * .06;
+      const wx = left ? pad : right ? W - pad : W / 2, wy = /^top/.test(wm.position) ? H * .11 : /^bottom/.test(wm.position) ? H * .87 : H / 2;
+      g.save(); g.globalAlpha = wm.opacity == null ? .28 : wm.opacity; glowText(wm.text, wx, wy, wm.size || 34, { weight: 700, align: left ? 'left' : right ? 'right' : 'center' }); g.restore();
+    }
     bar.value = t / DURATION; tc.textContent = t.toFixed(1) + ' / ' + DURATION.toFixed(1) + 's'; window.NOW = t;
   }
 
