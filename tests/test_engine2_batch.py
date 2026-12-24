@@ -422,3 +422,51 @@ def test_visibility_check_reports_whether_public_uploads_are_allowed(env, monkey
     assert uploaded["privacy_status"] == "unlisted" and "safe to delete" in uploaded["title"]
     assert ("audit" in body["message"]) is (not allowed)
     assert env["client"].post("/v1/engine2/upload-test", json={}).status_code == 429  # throttled
+
+
+# --- the saved YouTube connection ----------------------------------------------------------
+
+class _Conn:
+    encrypted_credentials = "x"
+
+
+class _Session:
+    def __init__(self):
+        self.rolled_back = 0
+
+    async def scalar(self, query):
+        return _Conn()
+
+    async def commit(self):
+        return None
+
+    async def rollback(self):
+        self.rolled_back += 1
+
+
+def test_expired_connection_gets_a_clear_non_retryable_message(monkeypatch):
+    from fastapi import HTTPException
+    from google.auth.exceptions import RefreshError
+
+    class Expired:
+        expired, refresh_token = True, "r"
+
+        def refresh(self, request):
+            raise RefreshError("invalid_grant: Token has been expired or revoked.")
+
+    monkeypatch.setattr(engine2, "decrypt_credentials", lambda value: Expired())
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(engine2._load_credentials(_Session(), None))
+    assert caught.value.status_code == 409 and "expired or been revoked" in caught.value.detail and "Testing" in caught.value.detail
+
+
+def test_other_connection_problems_are_reported_with_their_type(monkeypatch):
+    from fastapi import HTTPException
+
+    def broken(value):
+        raise ValueError("bad key")
+
+    monkeypatch.setattr(engine2, "decrypt_credentials", broken)
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(engine2._load_credentials(_Session(), None))
+    assert caught.value.status_code == 424 and "ValueError" in caught.value.detail

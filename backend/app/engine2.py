@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+from google.auth.exceptions import RefreshError
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import select
@@ -393,8 +394,16 @@ async def _load_credentials(session: AsyncSession, channel_id: str | None):
             await session.rollback()  # free the pooled connection before the long upload
     except YouTubeConfigurationError as exc:
         raise HTTPException(503, str(exc))
+    except RefreshError as exc:
+        logger.warning("The saved YouTube connection could not be refreshed (%s)", type(exc).__name__)
+        raise HTTPException(
+            409,
+            "YouTube says the saved connection has expired or been revoked. Reconnect YouTube in the Publish tab, then try again. "
+            "While the Google project is in 'Testing' mode, connections expire every 7 days.",
+        )
     except Exception as exc:
-        raise HTTPException(502, "Could not use the stored YouTube connection (" + type(exc).__name__ + "). Reconnect YouTube and try again.")
+        logger.exception("Could not use the saved YouTube connection (%s)", type(exc).__name__)
+        raise HTTPException(424, "Could not use the saved YouTube connection (" + type(exc).__name__ + "). Reconnect YouTube in the Publish tab and try again.")
     return credentials
 
 
