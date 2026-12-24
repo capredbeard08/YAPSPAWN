@@ -18,6 +18,20 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0}
 <script src="assets/countries.js"></script>
 <script src="film.js"></script>
 <script src="captions.js"></script>
-<script src="engine.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "gsap": "./node_modules/gsap/index.js",
+    "gsap/CustomEase": "./node_modules/gsap/CustomEase.js",
+    "gsap/MotionPathPlugin": "./node_modules/gsap/MotionPathPlugin.js",
+    "gsap/TextPlugin": "./node_modules/gsap/TextPlugin.js",
+    "gsap/ScrambleTextPlugin": "./node_modules/gsap/ScrambleTextPlugin.js",
+    "gsap/DrawSVGPlugin": "./node_modules/gsap/DrawSVGPlugin.js",
+    "gsap/EasePack": "./node_modules/gsap/EasePack.js",
+    "gsap/CustomBounce": "./node_modules/gsap/CustomBounce.js"
+  }
+}
+</script>
+<script type="module" src="engine.js"></script>
 </body>
 </html>
