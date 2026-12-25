@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 
 import 'engine2_sample.dart';
@@ -36,7 +39,7 @@ class _Engine2PageState extends State<Engine2Page> {
   int? runId;
   String? selectedChannel, error, notice, failure;
   String privacy = 'private';
-  bool busy = false, rendering = false, preparing = false, uploading = false, polling = false;
+  bool busy = false, rendering = false, preparing = false, uploading = false, polling = false, sharing = false;
   bool generating = false, reviewScript = true;
 
   Map<String, String> get headers => {'Accept': 'application/json', 'Authorization': 'Bearer ${widget.token}'};
@@ -348,6 +351,34 @@ class _Engine2PageState extends State<Engine2Page> {
     }
   }
 
+  Future<void> shareVideo() async {
+    final id = runId;
+    if (id == null || sharing) return;
+    setState(() { sharing = true; error = null; });
+    try {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/syncral_engine2_$id.mp4');
+      if (!await file.exists() || await file.length() == 0) {
+        final client = http.Client();
+        try {
+          final request = http.Request('GET', Uri.parse('${widget.apiBase}/v1/engine2/runs/$id/video'))
+            ..headers.addAll({'Authorization': 'Bearer ${widget.token}'});
+          final response = await client.send(request).timeout(const Duration(seconds: 180));
+          if (response.statusCode != 200) throw Exception('Server returned HTTP ${response.statusCode}');
+          await response.stream.pipe(file.openWrite());
+        } finally {
+          client.close();
+        }
+      }
+      final caption = title.text.trim();
+      await Share.shareXFiles([XFile(file.path, mimeType: 'video/mp4')], text: caption.isEmpty ? 'Syncral film' : caption);
+    } catch (e) {
+      if (mounted) setState(() => error = 'The video could not be shared: ${message(e)}');
+    } finally {
+      if (mounted) setState(() => sharing = false);
+    }
+  }
+
   BoxDecoration get cardDecoration => BoxDecoration(
         color: studioPanel,
         borderRadius: BorderRadius.circular(18),
@@ -563,6 +594,12 @@ class _Engine2PageState extends State<Engine2Page> {
         style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
       ),
       if (uploaded != null) resultCard(uploaded!),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(
+        onPressed: sharing ? null : shareVideo,
+        icon: sharing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.ios_share_rounded),
+        label: Text(sharing ? 'Getting the video ready...' : 'Share or save the video'),
+      ),
       const SizedBox(height: 10),
       OutlinedButton.icon(onPressed: newFilm, icon: const Icon(Icons.add_rounded), label: const Text('Start a new film')),
     ]);
