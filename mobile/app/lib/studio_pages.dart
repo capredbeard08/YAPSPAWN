@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 import 'app_events.dart';
+import 'youtube_shorts.dart';
 
 const studioLime = Color(0xFFB8FF00);
 const studioPurple = Color(0xFF8B35FF);
@@ -234,17 +234,19 @@ class _AutonomyPageState extends State<AutonomyPage> {
   Map<String, dynamic> status = {};
   List<Map<String, dynamic>> channels = [];
   String? selectedChannel, error;
-  bool loading = false, confirming = false;
+  bool loading = false, confirming = false, connecting = false;
   List<String> scheduleTimes = [];
   final TextEditingController timeController = TextEditingController();
 
   Map<String, String> get headers => {'Accept':'application/json','Authorization':'Bearer ${widget.token}'};
 
-  Future<dynamic> request(String path, {Map<String,dynamic>? body}) async {
+  Future<dynamic> request(String path, {Map<String,dynamic>? body, String method = ''}) async {
     final uri=Uri.parse('${widget.apiBase}$path');
-    final response=body==null
-      ? await _getWithWakeRetry(uri,headers:headers)
-      : await http.post(uri,headers:{...headers,'Content-Type':'application/json'},body:jsonEncode(body));
+    final response=body!=null
+      ? await http.post(uri,headers:{...headers,'Content-Type':'application/json'},body:jsonEncode(body))
+      : method=='DELETE'
+        ? await http.delete(uri,headers:headers)
+        : await _getWithWakeRetry(uri,headers:headers);
     final data=response.body.isEmpty?{}:jsonDecode(response.body);
     if(response.statusCode<200||response.statusCode>=300) {
       throw Exception(data is Map ? data['detail'] ?? 'HTTP ${response.statusCode}' : 'HTTP ${response.statusCode}');
@@ -280,17 +282,26 @@ class _AutonomyPageState extends State<AutonomyPage> {
   }
 
   Future<void> connectChannel() async {
+    if (connecting) return;
+    setState(() => connecting = true);
     try {
-      final data=await request('/v1/youtube/connect');
-      final uri=Uri.parse(data['authorization_url'].toString());
       // Prefer an Android Custom Tab so the YouTube consent screen feels
       // attached to Syncral while still using Google's supported browser OAuth.
-      var opened = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
-      if (!opened) {
-        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      }
-      if (!opened) throw Exception('Could not open Google authorisation.');
+      await launchYoutubeConnect((path) => request(path));
       if (mounted) setState(() => error = 'Complete Google authorisation. Syncral will return and refresh when you finish.');
+    } catch(e){if(mounted)setState(()=>error=e.toString());}
+    finally{if(mounted)setState(()=>connecting=false);}
+  }
+
+  Future<void> disconnectChannel() async {
+    final channel = selectedChannel;
+    if (channel == null) return;
+    final name = channels.firstWhere((c) => c['channel_id']?.toString() == channel, orElse: () => const <String, dynamic>{})['channel_title']?.toString() ?? 'this channel';
+    if (mounted) setState(() => error = null);
+    try {
+      await deleteYoutubeChannel((path, method) => request(path, method: method), channel);
+      youtubeConnectionEvents.value++;
+      await refresh();
     } catch(e){if(mounted)setState(()=>error=e.toString());}
   }
 
@@ -372,14 +383,23 @@ class _AutonomyPageState extends State<AutonomyPage> {
               const SizedBox(height:8),
               const Text('1. Connect the YouTube channel where Syncral will publish.\n2. Choose that channel below.\n3. Explicitly authorise autonomous operation.',style:TextStyle(color:studioMuted,height:1.5)),
               const SizedBox(height:14),
-              OutlinedButton.icon(onPressed:connectChannel,icon:const Icon(Icons.account_circle_outlined),label:const Text('Connect YouTube channel')),
+              if(channels.isEmpty)
+                OutlinedButton.icon(onPressed:connecting?null:connectChannel,icon:const Icon(Icons.account_circle_outlined),label:Text(connecting?'Opening Google...':'Connect YouTube channel'))
+              else ...[
+                DropdownButtonFormField<String>(
+                  value:selectedChannel,
+                  decoration:const InputDecoration(labelText:'Publishing channel'),
+                  items:channels.map((c)=>DropdownMenuItem(value:c['channel_id'].toString(),child:Text(c['channel_title']?.toString()??c['channel_id'].toString(),overflow:TextOverflow.ellipsis))).toList(),
+                  onChanged:(v)=>setState(()=>selectedChannel=v),
+                ),
+                const SizedBox(height:10),
+                Row(children:[
+                  Expanded(child:OutlinedButton.icon(onPressed:loading||connecting?null:connectChannel,icon:const Icon(Icons.link_rounded),label:Text(connecting?'Opening Google...':'Reconnect'))),
+                  const SizedBox(width:10),
+                  Expanded(child:OutlinedButton.icon(onPressed:loading?null:disconnectChannel,icon:const Icon(Icons.link_off_rounded),label:const Text('Disconnect'))),
+                ]),
+              ],
               const SizedBox(height:12),
-              DropdownButtonFormField<String>(
-                value:selectedChannel,
-                decoration:const InputDecoration(labelText:'Publishing channel'),
-                items:channels.map((c)=>DropdownMenuItem(value:c['channel_id'].toString(),child:Text(c['channel_title']?.toString()??c['channel_id'].toString(),overflow:TextOverflow.ellipsis))).toList(),
-                onChanged:(v)=>setState(()=>selectedChannel=v),
-              ),
               CheckboxListTile(
                 contentPadding:EdgeInsets.zero,
                 value:confirming,
@@ -399,6 +419,12 @@ class _AutonomyPageState extends State<AutonomyPage> {
               Text('Connected channel',style:TextStyle(color:studioMuted,fontSize:12)),
               const SizedBox(height:5),
               Text(channels.firstWhere((c)=>c['channel_id']==status['channel_id'],orElse:()=>{'channel_title':status['channel_id']})['channel_title']?.toString()??'YouTube channel',style:const TextStyle(fontWeight:FontWeight.w800)),
+              const SizedBox(height:10),
+              Row(children:[
+                Expanded(child:OutlinedButton.icon(onPressed:connecting?null:connectChannel,icon:const Icon(Icons.link_rounded),label:Text(connecting?'Opening Google...':'Reconnect'))),
+                const SizedBox(width:10),
+                Expanded(child:OutlinedButton.icon(onPressed:loading?null:disconnectChannel,icon:const Icon(Icons.link_off_rounded),label:const Text('Disconnect'))),
+              ]),
               const SizedBox(height:15),
               const Divider(height:28),
               const Text('Your publishing schedule',style:TextStyle(fontSize:18,fontWeight:FontWeight.w900)),

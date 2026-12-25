@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
+import 'app_events.dart';
+import 'youtube_shorts.dart';
 
 const _lime = Color(0xFFB8FF00);
 const _panel = Color(0xFF17191F);
@@ -19,7 +21,7 @@ class ClipReviewScreen extends StatefulWidget {
 
 class _ClipReviewScreenState extends State<ClipReviewScreen> {
   VideoPlayerController? player;
-  bool loading = true, busy = false;
+  bool loading = true, busy = false, connecting = false;
   String? error, taskId, taskStatus, videoUrl, selectedChannel;
   List<Map<String, dynamic>> channels = [];
   final title = TextEditingController();
@@ -30,10 +32,10 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
 
   Map<String, String> get headers => {'Accept': 'application/json', 'Authorization': 'Bearer ${widget.token}'};
 
-  Future<dynamic> api(String path, {Map<String, dynamic>? body}) async {
+  Future<dynamic> api(String path, {Map<String, dynamic>? body, String method = ''}) async {
     final uri = Uri.parse('${widget.apiBase}$path');
     final response = body == null
-        ? await http.get(uri, headers: headers)
+        ? (method == 'DELETE' ? await http.delete(uri, headers: headers) : await http.get(uri, headers: headers))
         : await http.post(uri, headers: {...headers, 'Content-Type': 'application/json'}, body: jsonEncode(body));
     dynamic data;
     try { data = response.body.isEmpty ? {} : jsonDecode(response.body); }
@@ -47,11 +49,22 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   @override
   void initState() {
     super.initState();
-    title.text = (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'Syncral gaming clip').toString();
-    description.text = (widget.job['result_json']?['caption'] ?? '').toString();
-    tags.text = (widget.job['result_json']?['hashtags'] is List ? (widget.job['result_json']?['hashtags'] as List).join(', ') : '').toString();
+    final rawTags = widget.job['result_json']?['hashtags'] ?? widget.job['result_json']?['tags'];
+    final initial = shortsPublish({
+      'title': (widget.job['result_json']?['title'] ?? widget.job['metadata_json']?['title'] ?? 'Syncral Short').toString(),
+      'description': (widget.job['result_json']?['caption'] ?? widget.job['result_json']?['description'] ?? '').toString(),
+      'tags': rawTags ?? const [],
+    });
+    title.text = initial['title'].toString();
+    description.text = initial['description'].toString();
+    tags.text = (initial['tags'] as List).join(', ');
     loadClip();
     loadChannels();
+    youtubeConnectionEvents.addListener(_onYoutubeConnection);
+  }
+
+  void _onYoutubeConnection() {
+    if (mounted) loadChannels();
   }
 
   String message(Object e) => e.toString().replaceFirst('Exception: ', '');
@@ -85,13 +98,40 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   }
 
   Future<void> connectYouTube() async {
+    if (connecting) return;
+    setState(() { connecting = true; error = null; });
+    try {
+      await launchYoutubeConnect((path) => api(path));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Finish Google sign in, then come back here. The channel will appear by itself.')));
+      }
+    } catch (e) { if (mounted) setState(() => error = message(e)); }
+    finally { if (mounted) setState(() => connecting = false); }
+  }
+
+  Future<void> disconnectYouTube() async {
+    final channel = selectedChannel;
+    if (channel == null) return;
+    final name = channels.firstWhere((c) => c['channel_id'] == channel, orElse: () => const <String, dynamic>{})['channel_title']?.toString() ?? 'this channel';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Disconnect YouTube?'),
+        content: Text('Syncral will forget $name. You can connect it again any time.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Disconnect')),
+        ],
+      ),
+    );
+    if (ok != true) return;
     setState(() { busy = true; error = null; });
     try {
-      final data = await api('/v1/youtube/connect');
-      final opened = await launchUrl(Uri.parse(data['authorization_url'] as String), mode: LaunchMode.externalApplication);
-      if (!opened) throw Exception('Could not open the Google authorization page.');
+      await deleteYoutubeChannel((path, method) => api(path, method: method), channel);
+      youtubeConnectionEvents.value++;
+      await loadChannels();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Finish Google authorization in your browser, return here, then refresh channels.')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('YouTube disconnected. Use Reconnect to link it again.')));
       }
     } catch (e) { if (mounted) setState(() => error = message(e)); }
     finally { if (mounted) setState(() => busy = false); }
@@ -107,11 +147,12 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
     }
     setState(() { busy = true; error = null; taskStatus = 'queued'; taskId = null; videoUrl = null; });
     try {
+      final clean = shortsPublish({'title': title.text, 'description': description.text, 'tags': tags.text});
       final payload = <String, dynamic>{
         'channel_id': selectedChannel,
-        'title': title.text.trim(),
-        'description': description.text.trim(),
-        'tags': tags.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+        'title': clean['title'],
+        'description': clean['description'],
+        'tags': clean['tags'],
         'privacy_status': schedule.isNotEmpty ? 'private' : privacy,
         if (schedule.isNotEmpty) 'publish_at': schedule,
       };
@@ -139,6 +180,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
 
   @override
   void dispose() {
+    youtubeConnectionEvents.removeListener(_onYoutubeConnection);
     player?.dispose();
     title.dispose(); description.dispose(); tags.dispose(); publishAt.dispose();
     super.dispose();
@@ -176,7 +218,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
               const SizedBox(height: 5),
               const Text('Connect your Google account to authorize Syncral to upload videos.', style: TextStyle(color: _muted, height: 1.4)),
               const SizedBox(height: 12),
-              FilledButton.icon(onPressed: busy ? null : connectYouTube, icon: const Icon(Icons.account_circle_outlined), label: const Text('Connect YouTube')),
+              FilledButton.icon(onPressed: busy || connecting ? null : connectYouTube, icon: const Icon(Icons.account_circle_outlined), label: Text(connecting ? 'Opening Google...' : 'Connect YouTube')),
             ]))
         else DropdownButtonFormField<String>(
           value: selectedChannel,
@@ -187,16 +229,22 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
         ),
         if (channels.isNotEmpty) ...[
           const SizedBox(height: 10),
-          OutlinedButton.icon(onPressed: busy ? null : connectYouTube, icon: const Icon(Icons.add_link_rounded), label: const Text('Connect another channel')),
+          Row(children: [
+            Expanded(child: OutlinedButton.icon(onPressed: busy || connecting ? null : connectYouTube, icon: const Icon(Icons.link_rounded), label: Text(connecting ? 'Opening Google...' : 'Reconnect'))),
+            const SizedBox(width: 10),
+            Expanded(child: OutlinedButton.icon(onPressed: busy ? null : disconnectYouTube, icon: const Icon(Icons.link_off_rounded), label: const Text('Disconnect'))),
+          ]),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(onPressed: busy || connecting ? null : connectYouTube, icon: const Icon(Icons.add_link_rounded), label: const Text('Connect another channel')),
         ],
         const SizedBox(height: 20),
-        const Text('VIDEO DETAILS', style: TextStyle(color: _muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
+        const Text('SHORTS TITLE, CAPTION AND TAGS', style: TextStyle(color: _muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
-        TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Title')),
+        TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Title', helperText: '#Shorts is added at the end')),
         const SizedBox(height: 10),
-        TextField(controller: description, maxLines: 4, maxLength: 5000, decoration: const InputDecoration(labelText: 'Description', alignLabelWithHint: true)),
+        TextField(controller: description, maxLines: 4, maxLength: 5000, decoration: const InputDecoration(labelText: 'Caption / description', alignLabelWithHint: true, helperText: 'A #Shorts hashtag line is added at the end')),
         const SizedBox(height: 10),
-        TextField(controller: tags, decoration: const InputDecoration(labelText: 'Tags', helperText: 'Separate tags with commas')),
+        TextField(controller: tags, decoration: const InputDecoration(labelText: 'Tags', helperText: 'Separate with commas. Max 10, 30 letters each')),
         const SizedBox(height: 14),
         DropdownButtonFormField<String>(
           value: privacy,
