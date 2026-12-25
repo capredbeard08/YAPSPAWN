@@ -146,7 +146,7 @@ class _Engine2PageState extends State<Engine2Page> {
   void applyPublishBlock(Map<String, dynamic> spec) {
     final publish = spec['publish'];
     if (publish is! Map) return;
-    final clean = shortsPublish(Map<String, dynamic>.from(publish));
+    final clean = shortsPublish(Map<String, dynamic>.from(publish), wiki: true);
     title.text = clean['title'].toString();
     description.text = clean['description'].toString();
     tags.text = (clean['tags'] as List).join(', ');
@@ -269,7 +269,7 @@ class _Engine2PageState extends State<Engine2Page> {
       if (id is int) {
         final publish = spec['publish'];
         if (publish is Map) {
-          final clean = shortsPublish(Map<String, dynamic>.from(publish));
+          final clean = shortsPublish(Map<String, dynamic>.from(publish), wiki: true);
           await storePublishForRun(id, clean);
         }
       }
@@ -291,6 +291,13 @@ class _Engine2PageState extends State<Engine2Page> {
       final result = await api('/v1/engine2/generate', body: {if (topic.isNotEmpty) 'topic': topic}, timeout: const Duration(seconds: 170));
       final data = Map<String, dynamic>.from(result as Map);
       final spec = Map<String, dynamic>.from(data['spec'] as Map);
+      // Keep the Wikipedia article on the publish block so the caption can
+      // credit it even when the server did not.
+      final publish = spec['publish'];
+      if (publish is Map) {
+        if (publish['source_url'] == null && data['source_url'] != null) publish['source_url'] = data['source_url'];
+        if (publish['source_title'] == null && data['source_title'] != null) publish['source_title'] = data['source_title'];
+      }
       if (!mounted) return;
       applyPublishBlock(spec);
       if (reviewScript) {
@@ -421,7 +428,7 @@ class _Engine2PageState extends State<Engine2Page> {
     setState(() { uploading = true; error = null; });
     try {
       final cleanTags = cleanYoutubeTags(tags.text);
-      final clean = shortsPublish({'title': title.text, 'description': description.text, 'tags': cleanTags});
+      final clean = shortsPublish({'title': title.text, 'description': description.text, 'tags': cleanTags}, wiki: true);
       final result = await api('/v1/engine2/runs/$id/publish', body: {
         'title': clean['title'],
         'description': clean['description'],

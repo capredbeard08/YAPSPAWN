@@ -56,10 +56,22 @@ String shortsHashtagLine(dynamic rawTags, {bool hasShorts = false}) {
   return out.join(' ');
 }
 
-/// Shorts description: caption text, then a hashtag line that starts with
-/// #Shorts. Keeps existing hashtags and never doubles up a hashtag. Capped at
-/// 5000 characters.
-String shortsDescription(String rawDescription, dynamic rawTags) {
+/// The Wikipedia credit every Engine 2 caption must keep. Added back if a
+/// caption was edited or came from a film without one.
+String wikipediaCredit({String title = '', String url = ''}) {
+  final cleanTitle = title.trim().replaceAll('"', '');
+  if (cleanTitle.isNotEmpty && url.trim().isNotEmpty) {
+    return 'Facts from Wikipedia: "$cleanTitle" (${url.trim()}). CC BY-SA 4.0.';
+  }
+  if (cleanTitle.isNotEmpty) return 'Facts from Wikipedia: "$cleanTitle" (CC BY-SA 4.0).';
+  if (url.trim().isNotEmpty) return 'Source: ${url.trim()} (Wikipedia, CC BY-SA 4.0).';
+  return 'Facts from Wikipedia (CC BY-SA 4.0).';
+}
+
+/// Shorts description: caption text, a Wikipedia credit, then a hashtag line
+/// that starts with #Shorts. Keeps existing hashtags and never doubles up a
+/// hashtag or the credit. Capped at 5000 characters.
+String shortsDescription(String rawDescription, dynamic rawTags, {String wikiTitle = '', String wikiUrl = '', bool wiki = false}) {
   var body = rawDescription.trim();
   final existing = <String>{};
   for (final match in RegExp(r'#\w+').allMatches(body)) {
@@ -72,6 +84,11 @@ String shortsDescription(String rawDescription, dynamic rawTags) {
     lines.removeLast();
   }
   body = lines.join('\n').trim();
+  // Keep the wiki credit in the caption. Add it when it is missing.
+  if (wiki && !RegExp(r'wikipedia', caseSensitive: false).hasMatch(body)) {
+    final credit = wikipediaCredit(title: wikiTitle, url: wikiUrl);
+    body = body.isEmpty ? credit : '$body\n\n$credit';
+  }
   final line = shortsHashtagLine(rawTags, hasShorts: hasShorts);
   if (line.isEmpty) return body.length > ytMaxDescription ? body.substring(0, ytMaxDescription) : body;
   final combined = body.isEmpty ? line : '$body\n\n$line';
@@ -87,12 +104,21 @@ String shortsCaption(String rawTitle, dynamic rawTags) {
 
 /// Normalises a publish block (from a generated spec or a text field) into
 /// Shorts format. Used by every screen before saving or uploading.
-Map<String, dynamic> shortsPublish(Map<String, dynamic> publish) {
+Map<String, dynamic> shortsPublish(Map<String, dynamic> publish, {bool wiki = false, String wikiTitle = '', String wikiUrl = ''}) {
   final rawTags = publish['tags'] ?? publish['hashtags'];
   final tags = cleanYoutubeTags(rawTags ?? const []);
+  final title = shortsTitle((publish['title'] ?? '').toString());
+  final sourceUrl = (publish['source_url'] ?? publish['wiki_url'] ?? '').toString();
+  final sourceTitle = (publish['source_title'] ?? '').toString();
   return {
-    'title': shortsTitle((publish['title'] ?? '').toString()),
-    'description': shortsDescription((publish['description'] ?? publish['caption'] ?? '').toString(), tags),
+    'title': title,
+    'description': shortsDescription(
+      (publish['description'] ?? publish['caption'] ?? '').toString(),
+      tags,
+      wiki: wiki || sourceUrl.toLowerCase().contains('wikipedia.org'),
+      wikiTitle: wikiTitle.isNotEmpty ? wikiTitle : sourceTitle,
+      wikiUrl: wikiUrl.isNotEmpty ? wikiUrl : sourceUrl,
+    ),
     'tags': tags,
   };
 }
