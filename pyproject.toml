@@ -1,7 +1,7 @@
 [project]
-name = "yapspawn"
+name = "syncral"
 version = "0.1.0"
-description = "YAPSPAWN gaming creator clipping backend"
+description = "Syncral autonomous entertainment media engine"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
@@ -11,6 +11,10 @@ dependencies = [
   "pydantic-settings>=2.5,<3",
   "httpx>=0.27,<1",
   "boto3>=1.35,<2",
+  "google-api-python-client>=2.150,<3",
+  "google-auth-oauthlib>=1.2,<2",
+  "cryptography>=43,<46",
+  "itsdangerous>=2.2,<3",
 ]
 
 [tool.vercel]

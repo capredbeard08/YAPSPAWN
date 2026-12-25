@@ -2,11 +2,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = "YAPSPAWN"
+    app_name: str = "Syncral"
     database_url: str = "postgresql+asyncpg://yapspawn:yapspawn@localhost:5432/yapspawn"
     app_token: str = ""
+    syncral_owner_email: str = ""
+    google_signin_redirect_uri: str = ""
     worker_token: str = ""
     youtube_api_key: str = ""
+    youtube_oauth_client_id: str = ""
+    youtube_oauth_client_secret: str = ""
+    youtube_oauth_redirect_uri: str = ""
+    youtube_oauth_state_secret: str = ""
+    youtube_token_encryption_key: str = ""
     twitch_client_id: str = ""
     twitch_client_secret: str = ""
     ai_base_url: str = ""
@@ -33,6 +40,11 @@ class Settings(BaseSettings):
     transcription_base_url: str = ""
     transcription_api_key: str = ""
     transcription_model: str = ""
+    github_engine2_token: str = ""
+    github_engine2_repo: str = "capredbeard08/YAPSPAWN"
+    github_engine2_ref: str = "engine2-sync-fix"
+    github_engine2_workflow: str = "engine2-render.yml"
+    engine2_cache_dir: str = "/tmp/syncral-engine2"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
