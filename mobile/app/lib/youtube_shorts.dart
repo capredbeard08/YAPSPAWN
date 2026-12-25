@@ -96,10 +96,10 @@ String shortsDescription(String rawDescription, dynamic rawTags, {String wikiTit
 }
 
 /// Caption used when sharing the video file (share sheet text).
+/// The caption is short: at most 100 characters. The longer text, hashtags
+/// and the Wikipedia credit go in the description, not here.
 String shortsCaption(String rawTitle, dynamic rawTags) {
-  final title = shortsTitle(rawTitle);
-  final line = shortsHashtagLine(rawTags, hasShorts: title.toLowerCase().contains('#shorts'));
-  return line.isEmpty ? title : '$title\n\n$line';
+  return shortsTitle(rawTitle);
 }
 
 /// Normalises a publish block (from a generated spec or a text field) into
