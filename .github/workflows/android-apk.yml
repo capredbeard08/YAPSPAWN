@@ -16,7 +16,7 @@ on:
       api_base_url:
         description: API base URL embedded in the APK
         required: false
-        default: https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app
+        default: https://yapspawn.vercel.app
 concurrency:
   group: syncral-android-${{ github.event.pull_request.number || github.ref }}-${{ github.sha }}
   cancel-in-progress: true
@@ -120,7 +120,7 @@ jobs:
       - name: Build release APK
         working-directory: /tmp/syncral-android
         env:
-          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://yapspawn-git-feature-syncral-autonomous-engine-capredbeard08.vercel.app' }}
+          API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://yapspawn.vercel.app' }}
         run: |
           if [ -z "$API_BASE_URL" ]; then
             echo "A real API_BASE_URL is required. Refusing to build an APK with a placeholder backend."
