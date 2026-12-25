@@ -240,7 +240,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
         const SizedBox(height: 20),
         const Text('SHORTS TITLE, CAPTION AND TAGS', style: TextStyle(color: _muted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
-        TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Title', helperText: '#Shorts is added at the end')),
+        TextField(controller: title, maxLength: 100, decoration: const InputDecoration(labelText: 'Title', helperText: '#Shorts and your tags are added at the end')),
         const SizedBox(height: 10),
         TextField(controller: description, maxLines: 4, maxLength: 5000, decoration: const InputDecoration(labelText: 'Caption / description', alignLabelWithHint: true, helperText: 'A #Shorts hashtag line is added at the end')),
         const SizedBox(height: 10),

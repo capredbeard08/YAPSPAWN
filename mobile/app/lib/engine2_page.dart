@@ -684,7 +684,7 @@ class _Engine2PageState extends State<Engine2Page> {
         ]),
       ],
       label('SHORTS TITLE, CAPTION AND TAGS'),
-      TextField(controller: title, maxLength: 100, enabled: uploaded == null, decoration: const InputDecoration(labelText: 'Title', helperText: '#Shorts is added at the end')),
+      TextField(controller: title, maxLength: 100, enabled: uploaded == null, decoration: const InputDecoration(labelText: 'Title', helperText: '#Shorts and your tags are added at the end')),
       const SizedBox(height: 10),
       TextField(
         controller: description,

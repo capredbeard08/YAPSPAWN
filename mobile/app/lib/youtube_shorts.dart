@@ -6,7 +6,7 @@ const int ytMaxTitle = 100;
 const int ytMaxDescription = 5000;
 const int ytMaxTags = 10;
 const int ytMaxTagLength = 30;
-const int ytShortsMaxHashtags = 5; // #Shorts plus up to four topic hashtags
+const int ytShortsMaxHashtags = 6; // #Shorts plus up to five topic hashtags
 
 /// Accepts a list of tags or a comma separated string. Strips '#', trims to
 /// the YouTube tag limit, removes empty and duplicate tags, keeps at most 10.
@@ -29,25 +29,40 @@ String youtubeHashtag(String tag) {
   return word.isEmpty ? '' : '#$word';
 }
 
-/// Shorts title: one line, at most 100 characters, and always ends in #Shorts.
-String shortsTitle(String raw) {
-  var title = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-  title = title.replaceAll(RegExp(r'#shorts\b', caseSensitive: false), '').replaceAll(RegExp(r'\s+'), ' ').trim();
-  const suffix = ' #Shorts';
-  if (title.isEmpty) return '';
-  if (title.length + suffix.length > ytMaxTitle) {
-    title = title.substring(0, ytMaxTitle - suffix.length).trimRight();
+/// Shorts title (the caption): one line, at most 100 characters. It always
+/// ends with #Shorts plus the topic hashtags (up to 6 hashtags in total), so
+/// the words are trimmed to make room for the hashtags.
+String shortsTitle(String raw, {dynamic tags}) {
+  var plain = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+  plain = plain.replaceAll(RegExp(r'#\w+'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  final hashtags = <String>['#Shorts'];
+  if (tags != null) {
+    for (final tag in cleanYoutubeTags(tags)) {
+      if (hashtags.length >= ytShortsMaxHashtags) break;
+      final hashtag = youtubeHashtag(tag);
+      if (hashtag.isEmpty) continue;
+      if (hashtags.any((h) => h.toLowerCase() == hashtag.toLowerCase())) continue;
+      hashtags.add(hashtag);
+    }
   }
-  return '$title$suffix';
+  while (hashtags.length > 1 && plain.isNotEmpty && plain.length + 1 + hashtags.join(' ').length > ytMaxTitle) {
+    hashtags.removeLast();
+  }
+  final line = hashtags.join(' ');
+  if (plain.isEmpty) return line.length > ytMaxTitle ? line.substring(0, ytMaxTitle) : line;
+  final room = ytMaxTitle - line.length - 1;
+  final trimmed = plain.length > room ? plain.substring(0, room).trimRight() : plain;
+  if (trimmed.isEmpty) return line.length > ytMaxTitle ? line.substring(0, ytMaxTitle) : line;
+  return '$trimmed $line';
 }
 
-/// The hashtag line that goes at the end of a Shorts description.
-/// #Shorts comes first, then the best tag hashtags, at most 5 in total.
-String shortsHashtagLine(dynamic rawTags, {bool hasShorts = false}) {
+/// The hashtag line that goes at the end of a Shorts description or caption.
+/// #Shorts comes first, then the best tag hashtags, at most 6 in total.
+String shortsHashtagLine(dynamic rawTags, {bool hasShorts = false, int max = ytShortsMaxHashtags}) {
   final tags = cleanYoutubeTags(rawTags);
   final out = <String>[if (!hasShorts) '#Shorts'];
   for (final tag in tags) {
-    if (out.length >= ytShortsMaxHashtags) break;
+    if (out.length >= max) break;
     final hashtag = youtubeHashtag(tag);
     if (hashtag.isEmpty) continue;
     if (out.any((h) => h.toLowerCase() == hashtag.toLowerCase())) continue;
@@ -96,10 +111,10 @@ String shortsDescription(String rawDescription, dynamic rawTags, {String wikiTit
 }
 
 /// Caption used when sharing the video file (share sheet text).
-/// The caption is short: at most 100 characters. The longer text, hashtags
-/// and the Wikipedia credit go in the description, not here.
+/// Same rule as the title: at most 100 characters, with #Shorts and the topic
+/// hashtags at the end.
 String shortsCaption(String rawTitle, dynamic rawTags) {
-  return shortsTitle(rawTitle);
+  return shortsTitle(rawTitle, tags: rawTags);
 }
 
 /// Normalises a publish block (from a generated spec or a text field) into
@@ -107,7 +122,7 @@ String shortsCaption(String rawTitle, dynamic rawTags) {
 Map<String, dynamic> shortsPublish(Map<String, dynamic> publish, {bool wiki = false, String wikiTitle = '', String wikiUrl = ''}) {
   final rawTags = publish['tags'] ?? publish['hashtags'];
   final tags = cleanYoutubeTags(rawTags ?? const []);
-  final title = shortsTitle((publish['title'] ?? '').toString());
+  final title = shortsTitle((publish['title'] ?? '').toString(), tags: tags);
   final sourceUrl = (publish['source_url'] ?? publish['wiki_url'] ?? '').toString();
   final sourceTitle = (publish['source_title'] ?? '').toString();
   return {
