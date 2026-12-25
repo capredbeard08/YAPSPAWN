@@ -1,7 +1,7 @@
 name: Syncral Android APK
 on:
   push:
-    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth, feature/syncral-mobile-experience]
+    branches: [main, feature/youtube-first-party-publishing, feature/syncral-autonomous-engine, feature/syncral-google-device-auth, feature/syncral-mobile-experience, feature/engine2-generator-app]
     paths:
       - 'mobile/**'
       - '.github/workflows/android-apk.yml'
