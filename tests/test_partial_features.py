@@ -119,7 +119,8 @@ def test_storage_fails_closed_when_credentials_are_missing(monkeypatch):
 def test_creator_discovery_deduplicates_across_game_searches(monkeypatch):
     monkeypatch.setattr(discovery.settings, "youtube_api_key", "mock-key")
     calls = []
-    async def fake_search(query):
+    async def fake_search(query, include_stats=True):
+        assert include_stats is False
         calls.append(query)
         return [
             {"platform": "twitch", "platform_creator_id": "42", "display_name": "Streamer"},
