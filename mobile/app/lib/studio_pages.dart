@@ -297,6 +297,18 @@ class _AutonomyPageState extends State<AutonomyPage> {
     final channel = selectedChannel;
     if (channel == null) return;
     final name = channels.firstWhere((c) => c['channel_id']?.toString() == channel, orElse: () => const <String, dynamic>{})['channel_title']?.toString() ?? 'this channel';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Disconnect YouTube?'),
+        content: Text('Syncral will forget $name. You can connect it again any time.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Disconnect')),
+        ],
+      ),
+    );
+    if (ok != true) return;
     if (mounted) setState(() => error = null);
     try {
       await deleteYoutubeChannel((path, method) => request(path, method: method), channel);
