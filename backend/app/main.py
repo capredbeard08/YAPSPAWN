@@ -31,6 +31,8 @@ from app.security import require_app_token, require_worker_token
 from app.youtube_routes import protected as youtube_api, public as youtube_public, worker as youtube_worker
 from app.engine2 import router as engine2_api
 from app.engine2_generate import router as engine2_generate_api
+from app.engine2_queue import external as engine2_queue_external, router as engine2_queue_api
+from app.engine2_tools import router as engine2_tools_api
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -640,7 +642,7 @@ async def fail_job(job_id:UUID,payload:WorkerFail,session:AsyncSession=Depends(g
     else: job.status=JobStatus.failed
     await session.commit(); return job_out(job)
 
-app.include_router(api); app.include_router(worker); app.include_router(youtube_api); app.include_router(youtube_public); app.include_router(youtube_worker); app.include_router(engine2_api); app.include_router(engine2_generate_api)
+app.include_router(api); app.include_router(worker); app.include_router(youtube_api); app.include_router(youtube_public); app.include_router(youtube_worker); app.include_router(engine2_api); app.include_router(engine2_generate_api); app.include_router(engine2_queue_api); app.include_router(engine2_queue_external); app.include_router(engine2_tools_api)
 WEB_DIR=Path(__file__).resolve().parents[2]/"web"
 if not WEB_DIR.is_dir(): WEB_DIR=Path(__file__).resolve().parents[1]/"web"
 MEDIA_DIR=Path(settings.media_storage_dir)
