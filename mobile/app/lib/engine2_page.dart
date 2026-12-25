@@ -4,8 +4,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'app_events.dart';
 import 'package:video_player/video_player.dart';
 
 import 'engine2_sample.dart';
@@ -23,6 +27,7 @@ class Engine2Page extends StatefulWidget {
 }
 
 class _Engine2PageState extends State<Engine2Page> {
+  static const publishStore = FlutterSecureStorage();
   final specController = TextEditingController();
   final title = TextEditingController();
   final description = TextEditingController();
@@ -36,23 +41,23 @@ class _Engine2PageState extends State<Engine2Page> {
   VideoPlayerController? player;
   Timer? poller;
   DateTime? startedAt;
-  int? runId;
+  int? runId, loadedMetaFor;
   String? selectedChannel, error, notice, failure;
   String privacy = 'private';
-  bool busy = false, rendering = false, preparing = false, uploading = false, polling = false, sharing = false;
+  bool busy = false, rendering = false, preparing = false, uploading = false, polling = false, sharing = false, connecting = false;
   bool generating = false, reviewScript = true;
 
   Map<String, String> get headers => {'Accept': 'application/json', 'Authorization': 'Bearer ${widget.token}'};
 
   String message(Object e) => e.toString().replaceFirst('Exception: ', '');
 
-  Future<dynamic> api(String path, {Map<String, dynamic>? body, Duration timeout = const Duration(seconds: 45)}) async {
+  Future<dynamic> api(String path, {Map<String, dynamic>? body, String method = '', Duration timeout = const Duration(seconds: 45)}) async {
     final uri = Uri.parse('${widget.apiBase}$path');
     http.Response? response;
     for (var attempt = 0; attempt < 4; attempt++) {
       try {
         response = body == null
-            ? await http.get(uri, headers: headers).timeout(timeout)
+            ? (method == 'DELETE' ? await http.delete(uri, headers: headers).timeout(timeout) : await http.get(uri, headers: headers).timeout(timeout))
             : await http.post(uri, headers: {...headers, 'Content-Type': 'application/json'}, body: jsonEncode(body)).timeout(timeout);
         final retryCodes = body == null ? [502, 503, 504] : [503];
         if (!retryCodes.contains(response.statusCode)) break;
@@ -82,10 +87,16 @@ class _Engine2PageState extends State<Engine2Page> {
     super.initState();
     loadRuns();
     loadChannels();
+    youtubeConnectionEvents.addListener(_onYoutubeEvent);
+  }
+
+  void _onYoutubeEvent() {
+    loadChannels();
   }
 
   @override
   void dispose() {
+    youtubeConnectionEvents.removeListener(_onYoutubeEvent);
     poller?.cancel();
     player?.dispose();
     specController.dispose();
@@ -115,7 +126,11 @@ class _Engine2PageState extends State<Engine2Page> {
       if (!mounted) return;
       setState(() {
         channels = loaded;
-        selectedChannel ??= loaded.isEmpty ? null : loaded.first['channel_id'].toString();
+        if (loaded.isEmpty) {
+          selectedChannel = null;
+        } else if (selectedChannel == null || !loaded.any((c) => c['channel_id'].toString() == selectedChannel)) {
+          selectedChannel = loaded.first['channel_id'].toString();
+        }
       });
     } catch (_) {
       // Publishing reports a missing channel itself.
@@ -135,6 +150,105 @@ class _Engine2PageState extends State<Engine2Page> {
     description.text = (publish['description'] ?? '').toString();
     final list = publish['tags'] ?? publish['hashtags'];
     tags.text = list is List ? list.map((t) => t.toString()).join(', ') : '';
+  }
+
+  Map<String, dynamic> cleanPublish(Map<String, dynamic> publish) {
+    final list = publish['tags'] ?? publish['hashtags'];
+    final cleanTags = <String>[];
+    for (final raw in (list is List ? list : const [])) {
+      var tag = raw.toString().trim().replaceAll('#', '');
+      if (tag.length > 30) tag = tag.substring(0, 30).trim();
+      if (tag.isNotEmpty && !cleanTags.any((t) => t.toLowerCase() == tag.toLowerCase())) cleanTags.add(tag);
+    }
+    return {
+      'title': (publish['title'] ?? '').toString(),
+      'description': (publish['description'] ?? '').toString(),
+      'tags': cleanTags.take(10).toList(),
+    };
+  }
+
+  Future<void> storePublishForRun(int id, Map<String, dynamic> publish) async {
+    try {
+      Map<String, dynamic> all = {};
+      final raw = await publishStore.read(key: 'engine2_publish_meta');
+      if (raw != null && raw.isNotEmpty) all = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      all[id.toString()] = publish;
+      if (all.length > 20) all.remove(all.keys.first);
+      await publishStore.write(key: 'engine2_publish_meta', value: jsonEncode(all));
+    } catch (_) {
+      // Losing the remembered caption is harmless; the film still uploads.
+    }
+  }
+
+  Future<void> restorePublishForRun(int id) async {
+    if (loadedMetaFor == id) return;
+    loadedMetaFor = id;
+    try {
+      final raw = await publishStore.read(key: 'engine2_publish_meta');
+      if (raw == null || raw.isEmpty) return;
+      final saved = (jsonDecode(raw) as Map)[id.toString()];
+      if (saved is Map && mounted) {
+        applyPublishBlock(<String, dynamic>{'publish': Map<String, dynamic>.from(saved)});
+      }
+    } catch (_) {
+      // Nothing remembered for this film yet.
+    }
+  }
+
+  Future<void> connectChannel() async {
+    if (connecting) return;
+    setState(() { connecting = true; error = null; });
+    try {
+      final data = await api('/v1/youtube/connect');
+      final uri = Uri.parse(data['authorization_url'].toString());
+      var opened = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+      if (!opened) opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) throw Exception('Could not open Google authorisation.');
+      if (mounted) setState(() => notice = 'Finish Google sign in, then come back here. The channel will appear by itself.');
+    } catch (e) {
+      if (mounted) setState(() => error = 'YouTube could not be connected: ${message(e)}');
+    } finally {
+      if (mounted) setState(() => connecting = false);
+    }
+  }
+
+  Future<void> disconnectChannel() async {
+    final channel = selectedChannel;
+    if (channel == null) return;
+    final name = channels.firstWhere((c) => c['channel_id'].toString() == channel, orElse: () => const <String, dynamic>{})['channel_title']?.toString() ?? 'this channel';
+    final ok = await confirm('Disconnect YouTube?', 'Syncral will forget $name. You can connect it again any time.', 'Disconnect');
+    if (!ok) return;
+    setState(() { busy = true; error = null; notice = null; });
+    try {
+      await api('/v1/youtube/connections/$channel', method: 'DELETE');
+      await loadChannels();
+      if (mounted) setState(() => notice = 'YouTube disconnected. Use Reconnect to link it again.');
+    } catch (e) {
+      if (mounted) setState(() => error = 'YouTube could not be disconnected: ${message(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  List<String> parseTags() {
+    final out = <String>[];
+    for (final raw in tags.text.split(',')) {
+      var tag = raw.trim().replaceAll('#', '');
+      if (tag.length > 30) tag = tag.substring(0, 30).trim();
+      if (tag.isNotEmpty && !out.any((t) => t.toLowerCase() == tag.toLowerCase())) out.add(tag);
+    }
+    return out.take(10).toList();
+  }
+
+  String hashtagLine(List<String> list) {
+    final out = <String>[];
+    for (final tag in list) {
+      final word = tag.replaceAll(RegExp(r'[^\w]', unicode: true), '');
+      if (word.isEmpty) continue;
+      final hashtag = '#$word';
+      if (!out.any((h) => h.toLowerCase() == hashtag.toLowerCase())) out.add(hashtag);
+    }
+    return out.take(5).join(' ');
   }
 
   Map<String, dynamic>? parseSpec() {
@@ -190,7 +304,14 @@ class _Engine2PageState extends State<Engine2Page> {
       }
       startedAt = DateTime.now().toUtc();
       final id = result['run_id'];
-      setState(() { runId = id is int ? id : null; draft = null; });
+      if (id is int) {
+        final publish = spec['publish'];
+        if (publish is Map) {
+          final clean = cleanPublish(Map<String, dynamic>.from(publish));
+          await storePublishForRun(id, clean);
+        }
+      }
+      setState(() { runId = id is int ? id : null; loadedMetaFor = id is int ? id : null; draft = null; });
       watch();
     } catch (e) {
       if (mounted) setState(() => error = message(e));
@@ -281,6 +402,7 @@ class _Engine2PageState extends State<Engine2Page> {
     setState(() { preparing = true; error = null; });
     try {
       await api('/v1/engine2/runs/$id/prepare', body: <String, dynamic>{}, timeout: const Duration(seconds: 180));
+      if (loadedMetaFor != id) await restorePublishForRun(id);
       final controller = VideoPlayerController.networkUrl(
         Uri.parse('${widget.apiBase}/v1/engine2/runs/$id/video'),
         httpHeaders: {'Authorization': 'Bearer ${widget.token}'},
@@ -304,7 +426,7 @@ class _Engine2PageState extends State<Engine2Page> {
     poller?.cancel();
     await closeReview();
     if (!mounted) return;
-    setState(() { runId = id; run = null; uploaded = null; failure = null; error = null; notice = null; rendering = false; });
+    setState(() { runId = id; run = null; uploaded = null; failure = null; error = null; notice = null; rendering = false; loadedMetaFor = null; });
     if (item['status'] != 'completed') {
       watch();
     } else if (item['conclusion'] == 'success') {
@@ -318,7 +440,7 @@ class _Engine2PageState extends State<Engine2Page> {
     poller?.cancel();
     await closeReview();
     if (!mounted) return;
-    setState(() { runId = null; run = null; uploaded = null; failure = null; error = null; notice = null; rendering = false; });
+    setState(() { runId = null; run = null; uploaded = null; failure = null; error = null; notice = null; rendering = false; loadedMetaFor = null; });
   }
 
   Future<void> upload() async {
@@ -336,10 +458,16 @@ class _Engine2PageState extends State<Engine2Page> {
     if (!ok) return;
     setState(() { uploading = true; error = null; });
     try {
+      final cleanTags = parseTags();
+      var cleanDescription = description.text.trim();
+      if (cleanTags.isNotEmpty && !cleanDescription.contains('#')) {
+        final line = hashtagLine(cleanTags);
+        if (line.isNotEmpty) cleanDescription = cleanDescription.isEmpty ? line : '$cleanDescription\n\n$line';
+      }
       final result = await api('/v1/engine2/runs/$id/publish', body: {
         'title': title.text.trim(),
-        'description': description.text.trim(),
-        'tags': tags.text.split(',').map((t) => t.trim()).where((t) => t.isNotEmpty).toList(),
+        'description': cleanDescription,
+        'tags': cleanTags,
         'privacy_status': privacy,
         if (selectedChannel != null) 'channel_id': selectedChannel,
       }, timeout: const Duration(minutes: 8));
@@ -548,10 +676,18 @@ class _Engine2PageState extends State<Engine2Page> {
           ),
         ),
       ),
-      label('CHANNEL'),
+      label('YOUTUBE CHANNEL'),
       if (channels.isEmpty)
-        const Text('No YouTube channel connected. Connect one in the Publish tab, then refresh.', style: TextStyle(color: studioMuted, height: 1.4))
-      else
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('No YouTube channel connected.', style: TextStyle(color: studioMuted, height: 1.4)),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: connecting ? null : connectChannel,
+            icon: const Icon(Icons.account_circle_outlined),
+            label: Text(connecting ? 'Opening Google...' : 'Connect YouTube'),
+          ),
+        ])
+      else ...[
         DropdownButtonFormField<String>(
           value: selectedChannel,
           decoration: const InputDecoration(labelText: 'Upload to'),
@@ -563,6 +699,25 @@ class _Engine2PageState extends State<Engine2Page> {
               .toList(),
           onChanged: uploaded != null ? null : (value) => setState(() => selectedChannel = value),
         ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: busy || connecting ? null : connectChannel,
+              icon: const Icon(Icons.link_rounded),
+              label: Text(connecting ? 'Opening Google...' : 'Reconnect'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: busy ? null : disconnectChannel,
+              icon: const Icon(Icons.link_off_rounded),
+              label: const Text('Disconnect'),
+            ),
+          ),
+        ]),
+      ],
       label('TITLE, CAPTION AND TAGS'),
       TextField(controller: title, maxLength: 100, enabled: uploaded == null, decoration: const InputDecoration(labelText: 'Title')),
       const SizedBox(height: 10),
@@ -697,6 +852,8 @@ class _Engine2PageState extends State<Engine2Page> {
         composeCard(),
       if (failure != null) callout(failure!),
       if (error != null) callout(error!),
+      if (notice != null) callout(notice!, bad: false),
+      if (sharing) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Getting the video ready to share...', style: TextStyle(color: studioMuted))),
       recentRenders(),
     ]);
   }
