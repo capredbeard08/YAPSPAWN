@@ -432,6 +432,8 @@ async def run():
         raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
     if settings.engine3_voice_dir and not os.environ.get("STICK_VOICE_DIR"):
         os.environ["STICK_VOICE_DIR"] = settings.engine3_voice_dir
+    if settings.engine3_kokoro_voice and not os.environ.get("STICK_KOKORO_VOICE"):
+        os.environ["STICK_KOKORO_VOICE"] = settings.engine3_kokoro_voice
 
     # Worker routes authenticate exclusively with the dedicated worker token.
     # Owner sessions protect user routes; the removed legacy app token is not
@@ -555,6 +557,8 @@ async def run_engine3_once() -> int:
         raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
     if settings.engine3_voice_dir and not os.environ.get("STICK_VOICE_DIR"):
         os.environ["STICK_VOICE_DIR"] = settings.engine3_voice_dir
+    if settings.engine3_kokoro_voice and not os.environ.get("STICK_KOKORO_VOICE"):
+        os.environ["STICK_KOKORO_VOICE"] = settings.engine3_kokoro_voice
     headers = {"X-Worker-Token": settings.worker_token}
     from urllib.parse import urlparse
     logger.info(

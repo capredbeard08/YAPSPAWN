@@ -1,8 +1,8 @@
 """Engine 3 API and worker routes: the faceless stick-figure video studio.
 
 The web request only creates a batch row. The media worker writes the scripts
-with Cerebras (Groq fallback), renders the videos with the ported engine and
-Piper voice, and reports progress back here. On GitHub Actions the finished
+with Gemini (Cerebras and Groq fallback), renders the videos with the ported
+engine and Kokoro voice (Piper fallback), and reports progress back here. On GitHub Actions the finished
 mp4s go into the run artifact (name engine3-videos) and this API downloads them
 from GitHub, the same way Engine 2 does. Object storage stays as a fallback for
 workers that do not run on GitHub.
@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 PRIVACY = {"private", "unlisted", "public"}
 STALE_AFTER = timedelta(minutes=45)
-WRITER_KEY_ERROR = "Stick studio writer key is missing (CEREBRAS_API_KEY)"
+WRITER_KEY_ERROR = "Stick studio writer key is missing (GEMINI_API_KEY or CEREBRAS_API_KEY)"
 ARTIFACT_NAME = "engine3-videos"
 ARTIFACT_SCHEME = "github-artifact://"
 ARTIFACT_EXPIRED = "The finished video is no longer available from GitHub (worker files expire after 90 days)."
@@ -140,10 +140,14 @@ async def _wake_worker(batch_id: str) -> dict:
 
 @router.get("/status")
 async def engine3_status():
+    gemini_ready = bool(getattr(settings, "gemini_api_key", ""))
     return {
-        "writer_ready": bool(getattr(settings, "cerebras_api_key", "")),
+        "writer_ready": bool(gemini_ready or getattr(settings, "cerebras_api_key", "")),
+        "gemini_writer": gemini_ready,
+        "cerebras_fallback": bool(getattr(settings, "cerebras_api_key", "")),
         "groq_fallback": bool(getattr(settings, "groq_api_key", "")),
-        "writer_model": getattr(settings, "cerebras_model", "") or "gpt-oss-120b",
+        "writer_model": (getattr(settings, "gemini_model", "") or "gemini-helium") if gemini_ready
+        else (getattr(settings, "cerebras_model", "") or "gpt-oss-120b"),
         "default_niche": DEFAULT_NICHE,
         "estimate_only": True,
     }
@@ -151,7 +155,7 @@ async def engine3_status():
 
 @router.post("/batches", status_code=202)
 async def create_batch(payload: dict = Body(...), session: AsyncSession = Depends(get_session)):
-    if not getattr(settings, "cerebras_api_key", ""):
+    if not (getattr(settings, "gemini_api_key", "") or getattr(settings, "cerebras_api_key", "")):
         raise HTTPException(424, WRITER_KEY_ERROR)
     niche = str(payload.get("niche") or "").strip()[:120] or DEFAULT_NICHE
     try:

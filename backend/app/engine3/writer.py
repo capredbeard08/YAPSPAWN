@@ -1,12 +1,18 @@
-"""Script writer for Engine 3: Cerebras primary (gpt-oss-120b), Groq fallback.
+"""Script writer for Engine 3: Gemini primary (free tier), Cerebras and Groq fallback.
 
-Cerebras free tier: 5 requests/min, 1M tokens/day. One model request per video,
-calls staggered ~15 seconds (the stagger is also the render pace in the worker).
+Gemini runs first (plain REST call to generateContent, no extra SDK). If
+GEMINI_API_KEY is missing or Gemini fails, the writer falls back to Cerebras
+(gpt-oss-120b, or the CEREBRAS_MODEL setting such as inkling-2-small) and then
+to Groq. Each video is written in two steps when Gemini is available: a first
+draft, then a strict short-form editor pass that improves the draft against the
+script formula checklist. Calls are staggered ~15 seconds (also the render pace
+in the worker).
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 
 import httpx
@@ -24,11 +30,16 @@ from .rules import (
 )
 from .scenes import SCENE_CATALOG
 
+logger = logging.getLogger("syncral.engine3.writer")
+
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_MODEL_DEFAULT = "gemini-helium"
 CEREBRAS_BASE = "https://api.cerebras.ai/v1"
 CEREBRAS_MODEL = "gpt-oss-120b"
 GROQ_BASE = "https://api.groq.com/openai/v1"
 GROQ_MODEL_DEFAULT = "openai/gpt-oss-120b"
 STAGGER_SECONDS = 15.0
+MISSING_KEY_ERROR = "Stick studio writer key is missing (GEMINI_API_KEY or CEREBRAS_API_KEY)"
 
 _TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests inject a mock transport
 
@@ -39,6 +50,22 @@ class WriterError(Exception):
 
 class WriterConfigError(WriterError):
     """The writer key is missing on the server."""
+
+
+def _gemini_key() -> str:
+    return getattr(settings, "gemini_api_key", "") or ""
+
+
+def _gemini_model() -> str:
+    return getattr(settings, "gemini_model", "") or GEMINI_MODEL_DEFAULT
+
+
+def _gemini_base() -> str:
+    return getattr(settings, "gemini_base_url", "") or GEMINI_BASE
+
+
+def _cerebras_key() -> str:
+    return getattr(settings, "cerebras_api_key", "") or ""
 
 
 def _cerebras_model() -> str:
@@ -57,15 +84,31 @@ def _groq_model() -> str:
     return getattr(settings, "groq_model", "") or GROQ_MODEL_DEFAULT
 
 
+FORMULA_RULES = (
+    "SCRIPT FORMULA (follow every point):\n"
+    "- First 3 seconds: the first sentence is a strong hook. Use a bold claim, a surprising number, a sharp question "
+    "or a pattern interrupt. Under 15 words. Never start with 'Hey guys'.\n"
+    "- Open loop: open a clear question or promise in the first 2-3 beats. Do not answer it until the payoff.\n"
+    "- Concrete numbers and details: use real, specific numbers, prices, times, ages or examples. Every number you "
+    "state must be correct. Do the maths. No vague words where a number fits.\n"
+    "- One clear turn: exactly one surprise, reversal or reveal in the middle. One story, one lesson.\n"
+    "- Payoff line: the key insight lands in a clear payoff sentence near the end, before the last beat.\n"
+    "- Spoken-word register: write how a friend talks out loud. Short sentences, contractions, plain words. "
+    "No filler ('in today's video', 'let's dive in', 'at the end of the day') and no generic advice "
+    "('just work hard', 'believe in yourself'). Every line adds a new fact, number or picture.\n"
+    "- Last beat must start with 'Send this to the friend who...' (a short, specific call to share).\n"
+)
+
+
 def system_prompt() -> str:
     return (
         "You write short spoken scripts for faceless vertical stick-figure videos (white stick drawings on black, "
         "big ALL-CAPS title, yellow captions, calm voiceover). You return ONLY one JSON object and nothing else.\n"
         "Rules:\n"
         "- Each video runs 64-75 seconds: exactly 15-17 beats, 175-200 words in total, one spoken sentence per beat.\n"
-        "- Structure: hook first (under 15 words, never start with 'Hey guys'), then set-up, turn, number payoff, "
-        "lesson, and the LAST beat must be 'Send this to the friend who...'.\n"
-        "- Every number you state must be correct. Do the maths.\n"
+        "- Structure: hook(s), set-up with stakes, turn, payoff/lesson, and the LAST beat must be "
+        "'Send this to the friend who...'.\n"
+        + FORMULA_RULES +
         "- TITLE: list of 1-2 lines, ALL CAPS, about 14 characters per line (max 18).\n"
         "- SUBTITLE: ALL CAPS, under 35 characters.\n"
         "- CAPTION: one line, a question or curiosity hook.\n"
@@ -78,6 +121,32 @@ def system_prompt() -> str:
         "- JSON shape: {\"slug\": \"short-topic-slug\", \"TYPE\": \"...\", \"TITLE\": [\"LINE ONE\", \"LINE TWO\"], "
         "\"SUBTITLE\": \"...\", \"CAPTION\": \"...\", \"TAGS\": [\"#money\", ...], "
         "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"args\": {\"header\": \"SEND THIS\", \"pose\": \"point\", \"prop\": \"phone\", \"hcol\": \"YEL\"}}]}"
+    )
+
+
+def editor_system_prompt() -> str:
+    return (
+        "You are a strict short-form editor. You get one JSON script for a faceless vertical stick-figure "
+        "video and you return an improved JSON object only.\n"
+        "Review the script against this checklist and fix every weak point:\n"
+        "1. Hook: the first sentence grabs attention in the first 3 seconds (under 15 words, bold claim, number, "
+        "question or pattern interrupt). Never 'Hey guys'.\n"
+        "2. Open loop: an early question or promise stays open until the payoff.\n"
+        "3. Concrete numbers and details: keep real, correct numbers and specific examples; replace vague words "
+        "with facts. Check every calculation.\n"
+        "4. One clear turn: exactly one surprise, reversal or reveal.\n"
+        "5. Payoff line: the key insight lands clearly near the end, before the last beat.\n"
+        "6. Spoken-word register: short spoken sentences, contractions, plain words. Cut filler, clichés and "
+        "generic advice. Every line must add a fact, number or picture.\n"
+        "7. Last beat must be 'Send this to the friend who...'.\n"
+        + FORMULA_RULES +
+        "Hard limits: keep 64-75 seconds, 15-17 beats, 175-200 words total, one spoken sentence per beat, at least 4 "
+        "different scene types, big() at most 3 times, and the same format (TYPE) as the draft.\n"
+        "- Keep the exact JSON shape: slug, TYPE, TITLE (1-2 ALL-CAPS lines, about 14 characters each, max 18), "
+        "SUBTITLE (ALL-CAPS, under 35 characters), CAPTION (one line), TAGS (4-6 hashtags), "
+        "BEATS ({\"sentence\", \"scene\", \"args\"}).\n"
+        "- Use only these scenes (scene name and allowed args):\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
+        "Return ONLY the improved JSON object and nothing else."
     )
 
 
@@ -98,6 +167,15 @@ def user_prompt(niche: str, video_type: str, index: int, total: int, used_titles
     return "\n".join(lines)
 
 
+def editor_user_prompt(video: dict, video_type: str) -> str:
+    return (
+        f"FORMAT for this video (keep it): {video_type}.\n"
+        "Improve this draft as a strict short-form editor. Keep its topic and format, fix every weak point in the "
+        "checklist, and return the improved JSON object only.\n\n"
+        + json.dumps(video, ensure_ascii=False)
+    )
+
+
 def parse_json_object(content: str) -> dict | None:
     text = str(content or "").strip()
     text = re.sub(r"^```(?:json)?\s*", "", text)
@@ -110,6 +188,75 @@ def parse_json_object(content: str) -> dict | None:
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
+
+
+async def _gemini_post(messages: list[dict], sleep) -> str:
+    """Plain REST call to the Gemini generateContent endpoint. Raises WriterError on failure."""
+    key = _gemini_key()
+    if not key:
+        raise WriterError("The Gemini script writer key is missing (GEMINI_API_KEY).")
+    system_text = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system").strip()
+    user_text = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") != "system").strip()
+    payload: dict = {
+        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+        "generationConfig": {
+            "temperature": 0.85,
+            "maxOutputTokens": 8192,
+            "responseMimeType": "application/json",
+        },
+    }
+    if system_text:
+        payload["systemInstruction"] = {"parts": [{"text": system_text}]}
+    url = _gemini_base().rstrip("/") + "/models/" + _gemini_model() + ":generateContent"
+    retry_delays = [20, 40]
+    last_error = ""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0), transport=_TRANSPORT) as client:
+        for attempt in range(len(retry_delays) + 1):
+            try:
+                response = await client.post(
+                    url,
+                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+            except httpx.HTTPError as exc:
+                last_error = type(exc).__name__
+                if attempt < len(retry_delays):
+                    await sleep(retry_delays[attempt])
+                    continue
+                raise WriterError("The Gemini script writer could not be reached (" + last_error + "). Try again shortly.")
+            if response.status_code == 429 or response.status_code >= 500:
+                last_error = f"HTTP {response.status_code}"
+                if attempt < len(retry_delays):
+                    await sleep(retry_delays[attempt])
+                    continue
+                raise WriterError("The Gemini script writer is busy (" + last_error + "). Try again shortly.")
+            if response.status_code >= 400:
+                detail = ""
+                try:
+                    detail = str(response.json().get("error", {}).get("message", ""))[:200]
+                except Exception:
+                    detail = response.text[:200]
+                raise WriterError(f"The Gemini script writer refused the request (HTTP {response.status_code}): {detail}")
+            try:
+                data = response.json()
+            except Exception:
+                raise WriterError("The Gemini script writer returned an unreadable response.")
+            candidates = data.get("candidates") or []
+            if not candidates:
+                reason = ""
+                try:
+                    reason = str((data.get("promptFeedback") or {}).get("blockReason") or "")[:80]
+                except Exception:
+                    reason = ""
+                raise WriterError("The Gemini script writer returned no script" + (f" ({reason})." if reason else "."))
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            text = "".join(
+                str(part.get("text") or "") for part in parts if isinstance(part, dict) and not part.get("thought")
+            )
+            if not text.strip():
+                raise WriterError("The Gemini script writer returned an empty script.")
+            return text
+    raise WriterError("The Gemini script writer failed (" + last_error + ").")
 
 
 async def _post(base_url: str, api_key: str, model: str, messages: list[dict], sleep) -> str:
@@ -158,20 +305,60 @@ async def _post(base_url: str, api_key: str, model: str, messages: list[dict], s
 
 
 async def complete(messages: list[dict], sleep=asyncio.sleep) -> str:
-    """Call Cerebras first. On failure (after 429 retries) fall back to Groq."""
-    cerebras_key = getattr(settings, "cerebras_api_key", "") or ""
-    if not cerebras_key:
-        raise WriterConfigError("Stick studio writer key is missing (CEREBRAS_API_KEY)")
-    try:
-        return await _post(CEREBRAS_BASE, cerebras_key, _cerebras_model(), messages, sleep)
-    except WriterError as primary_error:
-        groq_key = _groq_key()
-        if not groq_key:
-            raise primary_error
+    """Call Gemini first. If the key is missing or Gemini fails, fall back to Cerebras, then Groq."""
+    gemini_key = _gemini_key()
+    cerebras_key = _cerebras_key()
+    groq_key = _groq_key()
+    if not gemini_key and not cerebras_key:
+        raise WriterConfigError(MISSING_KEY_ERROR)
+    errors: list[str] = []
+    if gemini_key:
+        try:
+            return await _gemini_post(messages, sleep)
+        except WriterError as exc:
+            if not cerebras_key and not groq_key:
+                raise
+            logger.warning("Gemini script writer failed (%s). Using the fallback writer.", exc)
+            errors.append(str(exc))
+    if cerebras_key:
+        try:
+            return await _post(CEREBRAS_BASE, cerebras_key, _cerebras_model(), messages, sleep)
+        except WriterError as exc:
+            errors.append("Cerebras fallback also failed: " + str(exc))
+    if groq_key:
         try:
             return await _post(_groq_base(), groq_key, _groq_model(), messages, sleep)
-        except WriterError as fallback_error:
-            raise WriterError(str(primary_error) + " Fallback also failed: " + str(fallback_error))
+        except WriterError as exc:
+            errors.append("Groq fallback also failed: " + str(exc))
+    if not errors:
+        raise WriterConfigError(MISSING_KEY_ERROR)
+    raise WriterError(" ".join(errors))
+
+
+def _script_problems(video: dict, history_titles: set[str], history_hooks: set[str]) -> list[str]:
+    problems = check_video(video, history_titles, set(), set()) + check_video(video, set(), set(), history_hooks)
+    return list(dict.fromkeys(problems))
+
+
+async def rewrite_script(video: dict, video_type: str, index: int = 1, sleep=asyncio.sleep) -> dict | None:
+    """Second Gemini call: strict short-form editor pass. Returns the improved script, or None."""
+    if not _gemini_key():
+        return None
+    messages = [
+        {"role": "system", "content": editor_system_prompt()},
+        {"role": "user", "content": editor_user_prompt(video, video_type)},
+    ]
+    try:
+        content = await _gemini_post(messages, sleep)
+    except WriterError as exc:
+        logger.warning("Gemini rewrite pass failed (%s); keeping the first draft.", exc)
+        return None
+    data = parse_json_object(content)
+    if data is None:
+        return None
+    improved, _notes = repair_video(data, index=index, forced_type=video_type)
+    ensure_scene_variety(improved)
+    return improved
 
 
 async def write_script(
@@ -202,9 +389,7 @@ async def write_script(
             continue
         video, _notes = repair_video(data, index=index, forced_type=video_type)
         ensure_scene_variety(video)
-        problems = check_video(video, history_titles, set(), set()) + check_video(video, set(), set(), history_hooks)
-        # drop duplicate reports from the two checks
-        problems = list(dict.fromkeys(problems))
+        problems = _script_problems(video, history_titles, history_hooks)
         if best is None or len(problems) < len(best_problems):
             best, best_problems = video, problems
         if not problems:
@@ -212,12 +397,24 @@ async def write_script(
         feedback = problems
     if best is None:
         raise WriterError("The script writer did not return a usable script. " + "; ".join(best_problems[:2]))
+    # Rewrite pass: a strict editor review by Gemini, only when the first draft is valid.
+    if not best_problems:
+        improved = await rewrite_script(best, video_type, index=index, sleep=sleep)
+        if improved is not None:
+            improved_problems = _script_problems(improved, history_titles, history_hooks)
+            if not improved_problems:
+                best, best_problems = improved, []
+            else:
+                logger.info(
+                    "Gemini rewrite broke a rule (%s); keeping the first draft.",
+                    "; ".join(improved_problems[:2]),
+                )
     return best, best_problems
 
 
 async def generate_scripts(batch_id: str, niche: str, count: int, history: list[str],
                            on_video=None, sleep=asyncio.sleep) -> list[dict]:
-    """Write `count` original scripts with the batch format mix, one model request each."""
+    """Write `count` original scripts with the batch format mix."""
     plan = mix_for_count(count)
     used_titles = list(history)
     used_hooks: list[str] = []

@@ -31,3 +31,9 @@ services:
         sync: false
       - key: GITHUB_ENGINE2_TOKEN
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CEREBRAS_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

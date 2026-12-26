@@ -128,11 +128,36 @@ def client():
     writer._TRANSPORT = None
 
 
-def test_missing_cerebras_key_is_a_clear_plain_error(client, monkeypatch):
+def test_missing_writer_keys_are_a_clear_plain_error(client, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "cerebras_api_key", "")
     response = client.post("/v1/engine3/batches", json={"count": 3})
     assert response.status_code == 424
-    assert response.json()["detail"] == "Stick studio writer key is missing (CEREBRAS_API_KEY)"
+    assert response.json()["detail"] == "Stick studio writer key is missing (GEMINI_API_KEY or CEREBRAS_API_KEY)"
+
+
+def test_create_batch_accepts_gemini_key_without_cerebras(client, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "github_engine2_token", "")
+    session = FakeSession()
+    batch_tester, engine2_mod = batch_client(session)
+    engine2_mod._TRANSPORT = httpx.MockTransport(lambda request: (_ for _ in ()).throw(AssertionError("no call")))
+    try:
+        response = batch_tester.post("/v1/engine3/batches", json={"count": 1})
+    finally:
+        engine2_mod._TRANSPORT = None
+    assert response.status_code == 202
+
+
+def test_status_reports_gemini_writer(client, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-helium")
+    body = client.get("/v1/engine3/status").json()
+    assert body["writer_ready"] is True
+    assert body["gemini_writer"] is True
+    assert body["writer_model"] == "gemini-helium"
 
 
 def test_estimate_endpoint(client):
@@ -142,6 +167,7 @@ def test_estimate_endpoint(client):
 
 
 def test_writer_uses_cerebras_and_falls_back_to_groq_after_429(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
     monkeypatch.setattr(settings, "groq_api_key", "test-groq")
     calls = []
@@ -336,6 +362,7 @@ def test_engine3_worker_exits_non_zero_when_a_batch_fails(monkeypatch):
 
 
 def test_write_script_repairs_model_output(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
     script = make_video()
     script["BEATS"][0]["scene"] = "unknown_scene"
@@ -581,6 +608,7 @@ def test_engine3_workflow_uses_environment_and_no_aws_env():
     assert job["environment"] == "feature/syncral-google-device-auth"
     env = job["env"]
     assert env["WORKER_TOKEN"] == "${{ secrets.WORKER_TOKEN }}"
+    assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
     assert env["CEREBRAS_API_KEY"] == "${{ secrets.CEREBRAS_API_KEY }}"
     assert env["GROQ_API_KEY"] == "${{ secrets.GROQ_API_KEY }}"
     assert not any(key.startswith("AWS_") for key in env)
@@ -589,3 +617,224 @@ def test_engine3_workflow_uses_environment_and_no_aws_env():
     assert upload["with"]["name"] == "engine3-videos"
     assert "engine3-artifacts" in upload["with"]["path"]
     assert upload.get("if") == "always()"
+    text = (root / ".github" / "workflows" / "engine3-worker.yml").read_text()
+    assert "espeak-ng" in text and "kokoro" in text.lower()
+    requirements = (root / "backend" / "requirements-media.txt").read_text()
+    assert "kokoro" in requirements and "soundfile" in requirements and "piper-tts" in requirements
+    render = (root / "render.yaml").read_text()
+    assert "GEMINI_API_KEY" in render
+
+
+def gemini_reply(text):
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+
+def test_writer_uses_gemini_primary_with_configured_model(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "gemini_base_url", "https://generativelanguage.googleapis.com/v1beta")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return gemini_reply("gemini script")
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    content = asyncio.run(writer.complete([
+        {"role": "system", "content": "system rules"},
+        {"role": "user", "content": "write it"},
+    ], sleep=no_sleep))
+    assert content == "gemini script"
+    assert len(calls) == 1
+    request = calls[0]
+    assert str(request.url) == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+    assert request.headers["x-goog-api-key"] == "test-gemini"
+    sent = json.loads(request.content)
+    assert sent["systemInstruction"]["parts"][0]["text"] == "system rules"
+    assert sent["contents"][0]["parts"][0]["text"] == "write it"
+    assert sent["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_writer_falls_back_to_cerebras_model_when_gemini_fails(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "cerebras_model", "inkling-2-small")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        if "generativelanguage" in str(request.url):
+            return httpx.Response(503, json={"error": {"message": "busy"}})
+        sent = json.loads(request.content)
+        assert sent["model"] == "inkling-2-small"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "cerebras script"}}]})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    content = asyncio.run(writer.complete([{"role": "user", "content": "hi"}], sleep=no_sleep))
+    assert content == "cerebras script"
+    assert len(calls) == 4  # initial Gemini call + two 503 retries, then Cerebras
+    assert all("generativelanguage" in c for c in calls[:3])
+    assert "cerebras" in calls[-1]
+
+
+def test_gemini_error_without_fallback_is_plain(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+
+    def handler(request):
+        return httpx.Response(403, json={"error": {"message": "API key not valid"}})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    with pytest.raises(writer.WriterError) as caught:
+        asyncio.run(writer.complete([{"role": "user", "content": "hi"}], sleep=no_sleep))
+    assert "Gemini" in str(caught.value) and "API key not valid" in str(caught.value)
+
+
+def test_write_script_uses_gemini_and_editor_rewrite(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    draft = make_video()
+    improved = make_video(TITLE=["MONEY RULES", "THAT STICK"])
+    seen = []
+
+    def handler(request):
+        sent = json.loads(request.content)
+        seen.append(sent)
+        system = sent["systemInstruction"]["parts"][0]["text"]
+        if "strict short-form editor" in system:
+            return gemini_reply(json.dumps(improved))
+        return gemini_reply(json.dumps(draft))
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    video, problems = asyncio.run(writer.write_script("money", "money truth", 1, 1, [], [], sleep=no_sleep))
+    assert problems == []
+    assert video["TITLE"] == ["MONEY RULES", "THAT STICK"]
+    assert video["TYPE"] == "money truth"
+    assert len(seen) == 2
+    draft_system = seen[0]["systemInstruction"]["parts"][0]["text"]
+    assert "SCRIPT FORMULA" in draft_system and "First 3 seconds" in draft_system
+    editor_system = seen[1]["systemInstruction"]["parts"][0]["text"]
+    assert "strict short-form editor" in editor_system
+    assert "64-75 seconds" in editor_system and "15-17 beats" in editor_system and "175-200 words" in editor_system
+
+
+def test_write_script_keeps_draft_when_rewrite_breaks_rules(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    draft = make_video()
+    broken = make_video(TITLE=["TOO SHORT"], BEATS=make_beats(4))
+
+    def handler(request):
+        sent = json.loads(request.content)
+        system = sent["systemInstruction"]["parts"][0]["text"]
+        return gemini_reply(json.dumps(broken if "strict short-form editor" in system else draft))
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    video, problems = asyncio.run(writer.write_script("money", "money truth", 1, 1, [], [], sleep=no_sleep))
+    assert problems == []
+    assert video["TITLE"] == ["MONEY HABITS", "THAT WORK"]
+
+
+def test_write_script_skips_rewrite_without_gemini_key(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(make_video())}}]})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    video, problems = asyncio.run(writer.write_script("money", "money truth", 1, 1, [], [], sleep=no_sleep))
+    assert problems == [] and len(calls) == 1
+
+
+# --- Kokoro voice -------------------------------------------------------------
+
+def test_voice_pauses_and_speed_fitting():
+    from app.engine3 import voice
+
+    assert voice.pause_after("What happened?") > voice.pause_after("Wait.")
+    assert voice.pause_after("First,") < voice.pause_after("Then this happened.")
+    assert voice.in_window(voice.total_seconds([3.4] * 16, ["Short line."] * 16))
+    assert voice.next_speed(1.0, 80.0, 10.0) > 1.0
+    assert voice.next_speed(1.0, 40.0, 10.0) < 1.0
+    assert voice.beat_speed(1.0, 0) != voice.beat_speed(1.0, 1)
+    assert voice.voice_name() == (voice.os.environ.get("STICK_KOKORO_VOICE", "").strip() or voice.DEFAULT_VOICE)
+
+
+def test_kokoro_beats_fits_slow_voice_into_64_to_75_seconds(monkeypatch):
+    import numpy as np
+    from app.engine3 import engine, voice
+
+    def fake_kokoro(text, voice_name=None, speed=1.0):
+        sr = voice.SAMPLE_RATE
+        n = int(sr * len(text.split()) / (2.6 * speed))
+        return np.zeros(n, dtype=np.float32), sr
+
+    monkeypatch.setattr(voice, "kokoro_tts", fake_kokoro)
+    sentences = [f"Money habit number {i} keeps more of your cash each month." for i in range(16)]
+    result = engine._kokoro_beats(voice, sentences)
+    assert result is not None
+    arrays, pauses, sr, speed = result
+    assert sr == 24000
+    total = voice.total_seconds([len(a) / sr for a in arrays], sentences)
+    assert 64.0 <= total <= 75.0
+    assert speed > 1.0
+    assert all(p > 0 for p in pauses)
+
+
+def test_kokoro_beats_speeds_up_short_voice(monkeypatch):
+    import numpy as np
+    from app.engine3 import engine, voice
+
+    def fake_kokoro(text, voice_name=None, speed=1.0):
+        sr = voice.SAMPLE_RATE
+        n = int(sr * len(text.split()) / (3.3 * speed))
+        return np.zeros(n, dtype=np.float32), sr
+
+    monkeypatch.setattr(voice, "kokoro_tts", fake_kokoro)
+    sentences = [f"Money habit number {i} keeps more of your cash each month." for i in range(16)]
+    result = engine._kokoro_beats(voice, sentences)
+    assert result is not None
+    arrays, pauses, sr, speed = result
+    total = voice.total_seconds([len(a) / sr for a in arrays], sentences)
+    assert 64.0 <= total <= 75.0
+    assert speed < 1.0
+
+
+def test_kokoro_failure_returns_none_for_piper_fallback(monkeypatch):
+    from app.engine3 import engine, voice
+
+    def broken_kokoro(text, voice_name=None, speed=1.0):
+        raise RuntimeError("kokoro model missing")
+
+    monkeypatch.setattr(voice, "kokoro_tts", broken_kokoro)
+    assert engine._kokoro_beats(voice, ["One line.", "Two lines here."]) is None

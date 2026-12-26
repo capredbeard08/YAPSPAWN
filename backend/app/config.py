@@ -48,7 +48,13 @@ class Settings(BaseSettings):
     github_engine3_workflow: str = "engine3-worker.yml"
     github_engine3_ref: str = "feature/engine2-generator-app"
     engine2_cache_dir: str = "/tmp/syncral-engine2"
-    # Engine 3 (stick studio): Cerebras primary writer, Groq fallback.
+    # Engine 3 (stick studio): Gemini primary writer, Cerebras and Groq fallback.
+    gemini_api_key: str = ""
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    # Strongest free-tier Gemini text model (December 2026). Change if Google moves it.
+    gemini_model: str = "gemini-helium"
+    # Cerebras fallback. Set CEREBRAS_MODEL=inkling-2-small to use the stronger
+    # free Cerebras model when it is offered on the free tier.
     cerebras_api_key: str = ""
     cerebras_model: str = "gpt-oss-120b"
     groq_api_key: str = ""
@@ -56,6 +62,8 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     engine3_handle: str = ""
     engine3_voice_dir: str = ""
+    # Kokoro voice for Engine 3 (am_michael, af_heart or bm_george).
+    engine3_kokoro_voice: str = "am_michael"
     engine3_cache_dir: str = "/tmp/syncral-engine3"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

@@ -4,3 +4,5 @@ boto3>=1.35,<2
 numpy>=1.26,<3
 pillow>=10.0,<12
 piper-tts>=1.2,<2
+kokoro>=0.9.4,<1.1
+soundfile>=0.12,<1

@@ -4,15 +4,23 @@ Ported from the owner's "stick video studio" skill engine.py.
 Draws every frame in Python (Pillow), adds a voiceover and a soft pad, and encodes with ffmpeg.
 
 Voice, in this order:
-  1. STICK_VOICE env var = path to a Piper .onnx voice (its .onnx.json must sit beside it)
-  2. en_US-ryan-high.onnx in STICK_VOICE_DIR, ./voices, /opt/voices, /data/voices, /tmp/syncral-voices
-  3. no voice found -> SILENT mode: timing is estimated from word count, and a
+  1. Kokoro-82M (voice.voice_name(), default am_michael, CPU, 24 kHz). The real
+     audio length of every beat drives the animation timing, and the speaking
+     speed is tuned so the total stays in the 64-75 second window.
+  2. Piper fallback (STICK_VOICE env var, or en_US-ryan-high.onnx in STICK_VOICE_DIR,
+     ./voices, /opt/voices, /data/voices, /tmp/syncral-voices) when Kokoro is missing
+     or fails on any beat, so a batch never dies.
+  3. no Piper voice found -> SILENT mode: timing is estimated from word count, and a
      voiceover script (.voiceover.txt) plus captions (.srt) are written next to the video.
+
+Set STICK_TTS=piper to skip Kokoro and use Piper only.
 
 Due to the numpy/Pillow imports this module is only loaded inside the media worker.
 """
-import sys, os, math, json, subprocess, wave, glob, shutil, importlib.util, urllib.request
+import sys, os, math, json, subprocess, wave, glob, shutil, importlib.util, urllib.request, logging
 import numpy as np
+
+logger = logging.getLogger("syncral.engine3")
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 1080, 1920, 30
@@ -178,11 +186,43 @@ def ground(d, t, t0, y=1330, x1=120, x2=960):
 # ---------- audio ----------
 SR = 22050
 def tts(textline, path, length_scale=1.2):
-    """Piper TTS for one sentence. Returns (seconds, sample_rate)."""
+    """Piper TTS for one sentence (fallback voice). Returns (seconds, sample_rate)."""
     subprocess.run([sys.executable, "-m", "piper", "-m", VOICE, "-f", path, "--length_scale", str(length_scale), "--sentence_silence", "0"],
                    input=textline.encode(), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with wave.open(path) as wf:
         return wf.getnframes() / wf.getframerate(), wf.getframerate()
+
+
+def _kokoro_beats(voice_mod, sentences, base_speed=1.0, max_tries=3):
+    """Speak all beats with Kokoro and tune the speed so the video fits 64-75 seconds.
+
+    Returns (arrays, pauses, sample_rate, speed) or None when Kokoro fails, so the
+    caller can use the Piper fallback. Every beat speed has a small wobble and the
+    pause follows the sentence punctuation, so the pace is natural, not constant.
+    """
+    fixed = voice_mod.timeline_fixed(sentences)
+    pauses = [voice_mod.pause_after(s) for s in sentences]
+    speed = base_speed
+    for attempt in range(max_tries):
+        arrays = []
+        try:
+            for i, sent in enumerate(sentences):
+                audio, sr = voice_mod.kokoro_tts(sent, speed=voice_mod.beat_speed(speed, i))
+                arrays.append(audio)
+        except Exception as exc:
+            logger.warning("Kokoro voice failed (%s: %s); falling back to Piper", type(exc).__name__, exc)
+            return None
+        voice_seconds = sum(len(a) / sr for a in arrays)
+        total = fixed + voice_seconds
+        if voice_mod.in_window(total) or attempt == max_tries - 1:
+            logger.info("Kokoro voice: %.1fs total at speed %.2f", total, speed)
+            return arrays, pauses, sr, speed
+        next_try = voice_mod.next_speed(speed, voice_seconds, fixed)
+        if abs(next_try - speed) < 0.01:
+            logger.info("Kokoro voice: %.1fs total at speed %.2f (speed limit reached)", total, speed)
+            return arrays, pauses, sr, speed
+        speed = next_try
+    return None
 
 def pad_music(dur, sr, seed=0):
     """Very quiet ambient chord pad. seed shifts the chord loop so videos don't all sound identical."""
@@ -211,19 +251,42 @@ def render(sc, out, seed=0, keep_work=False):
     """sc needs TITLE (list of 1-2 lines), SUBTITLE, BEATS [(sentence, scene_fn)], optional HANDLE.
     Returns the video length in seconds."""
     work = out + ".work"; os.makedirs(work, exist_ok=True)
-    silent = VOICE is None
-    beats = []; pcm = [np.zeros(int(0.6 * SR))]; cur = 0.6; sr = SR
-    for i, (sent, fn) in enumerate(sc.BEATS):
+    sentences = [str(sent) for sent, _fn in sc.BEATS]
+    arrays = None; pauses = None; sr = SR; lead = 0.6; silent = False
+    # 1) Kokoro voice (natural, CPU, 24 kHz). It tunes speed to fit 64-75 seconds.
+    if os.environ.get("STICK_TTS", "").strip().lower() != "piper":
+        try:
+            from . import voice as voice_mod
+        except Exception:
+            voice_mod = None
+        if voice_mod is not None:
+            fitted = _kokoro_beats(voice_mod, sentences)
+            if fitted is not None:
+                arrays, pauses, sr, _speed = fitted
+                lead = voice_mod.LEAD_IN
+    # 2) Piper fallback (or SILENT when no Piper voice exists).
+    if arrays is None:
+        silent = VOICE is None
         if silent:
-            dur = max(1.6, len(sent.split()) / WPS_SILENT)
-            a = np.zeros(int(dur * sr))
+            sr = SR
+            arrays = [np.zeros(int(max(1.6, len(s.split()) / WPS_SILENT) * sr), dtype=np.float32) for s in sentences]
+            pauses = [GAP] * len(sentences)
         else:
-            p = f"{work}/s{i}.wav"; dur, sr = tts(sent, p)
-            with wave.open(p) as wf: a = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768
-        pcm.append(a); pcm.append(np.zeros(int(GAP * sr)))
-        beats.append((cur, dur, sent, fn)); cur += dur + GAP
-    total = cur + 0.8
-    pcm.append(np.zeros(int(0.8 * sr)))
+            arrays = []; pauses = []
+            for i, sent in enumerate(sentences):
+                p = f"{work}/s{i}.wav"; _dur, sr = tts(sent, p)
+                with wave.open(p) as wf:
+                    a = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+                arrays.append(a); pauses.append(GAP)
+    beats = []; pcm = [np.zeros(int(lead * sr), dtype=np.float32)]; cur = lead
+    for i, ((sent, fn), a) in enumerate(zip(sc.BEATS, arrays)):
+        dur = len(a) / sr
+        beats.append((cur, dur, sent, fn)); cur += dur + pauses[i]
+        pcm.append(np.asarray(a, dtype=np.float32)); pcm.append(np.zeros(int(pauses[i] * sr), dtype=np.float32))
+    # Keep the finished video inside the 64-75 second rule: pad the tail when short.
+    tail = max(0.8, TARGET_MIN - cur)
+    total = cur + tail
+    pcm.append(np.zeros(int(tail * sr), dtype=np.float32))
     voice = np.concatenate(pcm)
     pm = pad_music(len(voice) / sr + 0.1, sr, seed)[: len(voice)]; pm = np.pad(pm, (0, len(voice) - len(pm)))
     mix = np.clip(voice * 0.95 + pm, -1, 1)

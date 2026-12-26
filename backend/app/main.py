@@ -294,7 +294,9 @@ async def capabilities():
         "transcription": bool(settings.transcription_base_url and settings.transcription_model),
         "ai_ranking": bool(settings.ai_base_url and settings.ai_model),
         "automated_kick_facebook_monitoring": False,
-        "engine3_writer": bool(settings.cerebras_api_key),
+        "engine3_writer": bool(settings.gemini_api_key or settings.cerebras_api_key),
+        "engine3_gemini_writer": bool(settings.gemini_api_key),
+        "engine3_cerebras_fallback": bool(settings.cerebras_api_key),
         "engine3_groq_fallback": bool(settings.groq_api_key),
     }
 
