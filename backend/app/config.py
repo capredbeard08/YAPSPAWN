@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     github_engine2_repo: str = "capredbeard08/YAPSPAWN"
     github_engine2_ref: str = "engine2-sync-fix"
     github_engine2_workflow: str = "engine2-render.yml"
+    # Engine 3 worker runs on GitHub Actions too and reuses GITHUB_ENGINE2_TOKEN.
+    github_engine3_workflow: str = "engine3-worker.yml"
+    github_engine3_ref: str = "feature/engine2-generator-app"
     engine2_cache_dir: str = "/tmp/syncral-engine2"
     # Engine 3 (stick studio): Cerebras primary writer, Groq fallback.
     cerebras_api_key: str = ""

@@ -20,6 +20,7 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import engine2
 from app.adapters.youtube_publish import YouTubeConfigurationError, upload_video
 from app.config import settings
 from app.db import get_session
@@ -82,6 +83,51 @@ async def _batch_videos(session: AsyncSession, batch_id: UUID) -> list[Engine3Vi
     return list(rows.all())
 
 
+# --- Worker wake-up -----------------------------------------------------------
+
+async def _wake_worker(batch_id: str) -> dict:
+    """Ask GitHub Actions to start the Engine 3 worker for a new batch.
+
+    Never raises: the batch is already saved as queued, so it can still be picked
+    up by a manual worker run or the fallback schedule when GitHub cannot start.
+    """
+    if not settings.github_engine2_token:
+        logger.warning("Engine 3 worker wake skipped: GITHUB_ENGINE2_TOKEN is missing")
+        return {
+            "started": False,
+            "detail": "GITHUB_ENGINE2_TOKEN is missing on the API server, so the worker was not started. "
+                      "The batch stays queued until a worker run or the fallback schedule picks it up.",
+        }
+    workflow = settings.github_engine3_workflow
+    ref = settings.github_engine3_ref
+    try:
+        async with engine2._github() as client:
+            response = await client.post(
+                f"/repos/{settings.github_engine2_repo}/actions/workflows/{workflow}/dispatches",
+                json={"ref": ref, "inputs": {"batch_id": batch_id}},
+            )
+    except HTTPException as exc:
+        return {"started": False, "detail": str(exc.detail)}
+    except Exception as exc:
+        logger.warning("Engine 3 worker wake failed (%s)", type(exc).__name__)
+        return {
+            "started": False,
+            "detail": "Could not reach GitHub to start the Engine 3 worker (" + type(exc).__name__ + "). "
+                      "The batch stays queued until a worker run picks it up.",
+        }
+    if response.is_success:
+        return {"started": True, "ref": ref}
+    code = response.status_code
+    if code in (401, 403):
+        detail = "GitHub refused to start the Engine 3 worker. Check that GITHUB_ENGINE2_TOKEN has Actions read and write access to the repository."
+    elif code == 404:
+        detail = f"GitHub could not find the Engine 3 workflow {workflow} on branch {ref}."
+    else:
+        detail = f"GitHub returned HTTP {code} while trying to start the Engine 3 worker."
+    logger.warning("Engine 3 worker wake failed: %s", detail)
+    return {"started": False, "detail": detail}
+
+
 # --- App routes ---------------------------------------------------------------
 
 @router.get("/status")
@@ -110,7 +156,9 @@ async def create_batch(payload: dict = Body(...), session: AsyncSession = Depend
     session.add(batch)
     await session.commit()
     await session.refresh(batch)
-    return batch_out(batch, [])
+    out = batch_out(batch, [])
+    out["dispatch"] = await _wake_worker(str(batch.id))
+    return out
 
 
 @router.get("/batches")

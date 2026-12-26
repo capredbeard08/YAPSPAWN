@@ -9,6 +9,7 @@ import os
 import signal
 import shutil
 import socket
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -341,7 +342,7 @@ async def process_engine3_batch(api, batch):
             except writer.WriterConfigError as exc:
                 state.update(status="failed", error=str(exc))
                 await fail(str(exc))
-                return
+                return False
             except Exception as exc:
                 logger.exception("Engine 3 script failed batch=%s position=%s", batch_id, position)
                 state.update(status="failed", error=(type(exc).__name__ + ": " + str(exc))[:600])
@@ -383,7 +384,7 @@ async def process_engine3_batch(api, batch):
         if not ready:
             errors = [s.get("error") for s in states if s.get("error")]
             await fail("No video finished. " + (errors[0] if errors else "Check the worker log."))
-            return
+            return False
         rendered = [{**s["video"], "seconds": s.get("seconds")} for s in ready]
         sheet = build_posting_sheet(rendered)
         captions = build_captions_md(rendered)
@@ -393,11 +394,13 @@ async def process_engine3_batch(api, batch):
         )
         response.raise_for_status()
         logger.info("Engine 3 batch %s completed: %s of %s videos ready", batch_id, len(ready), count)
+        return True
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         logger.exception("Engine 3 batch %s failed (%s)", batch_id, type(exc).__name__)
         await fail(type(exc).__name__ + ": " + str(exc))
+        return False
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -515,5 +518,54 @@ async def run():
         await asyncio.gather(*scheduled_tasks, return_exceptions=True)
 
 
+# --- Engine 3 only mode (GitHub Actions worker) -----------------------------
+
+_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests inject a mock transport
+
+
+async def run_engine3_once() -> int:
+    """Claim queued Engine 3 batches until none are left, then exit.
+
+    Used by the GitHub Actions worker: one run drains the queue and stops, so the
+    workflow finishes instead of polling forever. Returns a process exit code.
+    """
+    if not API_URL:
+        raise RuntimeError("YAPSPAWN_API_URL must be configured for the remote worker")
+    if not settings.worker_token:
+        raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
+    if settings.engine3_voice_dir and not os.environ.get("STICK_VOICE_DIR"):
+        os.environ["STICK_VOICE_DIR"] = settings.engine3_voice_dir
+    headers = {"X-Worker-Token": settings.worker_token}
+    from urllib.parse import urlparse
+    logger.info(
+        "Starting Engine 3 worker id=%s api_host=%s batch_hint=%s",
+        WORKER_ID, urlparse(API_URL).hostname, os.getenv("ENGINE3_BATCH_ID", "") or "(none)",
+    )
+    failed = False
+    async with httpx.AsyncClient(base_url=API_URL, headers=headers, timeout=40, transport=_TRANSPORT) as api:
+        while True:
+            try:
+                response = await api.post("/v1/worker/engine3/claim", json={"worker_id": WORKER_ID})
+                response.raise_for_status()
+                batch = response.json()
+            except Exception as exc:
+                logger.error("Engine 3 claim failed (%s: %s)", type(exc).__name__, exc)
+                return 1
+            if not batch:
+                break
+            logger.info("Claimed Engine 3 batch %s", batch.get("id"))
+            try:
+                ok = await process_engine3_batch(api, batch)
+            except Exception as exc:
+                logger.exception("Engine 3 batch %s stopped with an error (%s)", batch.get("id"), type(exc).__name__)
+                ok = False
+            if not ok:
+                failed = True
+    logger.info("Engine 3 queue is empty; worker exiting (failed=%s)", failed)
+    return 1 if failed else 0
+
+
 if __name__ == "__main__":
+    if "--engine3" in sys.argv[1:]:
+        raise SystemExit(asyncio.run(run_engine3_once()))
     asyncio.run(run())

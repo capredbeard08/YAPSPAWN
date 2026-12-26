@@ -159,6 +159,178 @@ def test_writer_uses_cerebras_and_falls_back_to_groq_after_429(monkeypatch):
     assert "cerebras" in calls[0] and "groq" in calls[-1]
 
 
+class FakeSession:
+    """Minimal async session so batch create can be tested without a database."""
+
+    def __init__(self):
+        self.added = []
+
+    def add(self, obj):
+        self.added.append(obj)
+
+    async def commit(self):
+        return None
+
+    async def refresh(self, obj):
+        from datetime import datetime, timezone
+        from uuid import uuid4
+
+        if getattr(obj, "id", None) is None:
+            obj.id = uuid4()
+        if getattr(obj, "created_at", None) is None:
+            obj.created_at = datetime.now(timezone.utc)
+        if getattr(obj, "updated_at", None) is None:
+            obj.updated_at = obj.created_at
+
+
+def batch_client(session):
+    from app import engine2
+
+    app = FastAPI()
+    app.include_router(engine3_routes.router)
+
+    async def allowed():
+        return None
+
+    async def fake_session():
+        yield session
+
+    app.dependency_overrides[require_app_token] = allowed
+    app.dependency_overrides[get_session] = fake_session
+    return TestClient(app), engine2
+
+
+def test_create_batch_wakes_engine3_worker_workflow(monkeypatch):
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "github_engine2_token", "test-token")
+    monkeypatch.setattr(settings, "github_engine2_repo", "owner/repo")
+    monkeypatch.setattr(settings, "github_engine3_workflow", "engine3-worker.yml")
+    monkeypatch.setattr(settings, "github_engine3_ref", "feature/engine2-generator-app")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.method == "POST" and request.url.path.endswith("/dispatches"):
+            return httpx.Response(204)
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    session = FakeSession()
+    client, engine2 = batch_client(session)
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.post("/v1/engine3/batches", json={"count": 2})
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 202
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["dispatch"] == {"started": True, "ref": "feature/engine2-generator-app"}
+    assert len(calls) == 1
+    assert calls[0].url.path == "/repos/owner/repo/actions/workflows/engine3-worker.yml/dispatches"
+    assert calls[0].headers["authorization"] == "Bearer test-token"
+    sent = json.loads(calls[0].content)
+    assert sent == {"ref": "feature/engine2-generator-app", "inputs": {"batch_id": body["id"]}}
+
+
+def test_create_batch_survives_missing_github_token(monkeypatch):
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "github_engine2_token", "")
+
+    def handler(request):
+        raise AssertionError("GitHub must not be called without a token")
+
+    session = FakeSession()
+    client, engine2 = batch_client(session)
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.post("/v1/engine3/batches", json={"count": 1})
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 202
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["dispatch"]["started"] is False
+    assert "GITHUB_ENGINE2_TOKEN" in body["dispatch"]["detail"]
+
+
+def test_create_batch_survives_github_refusal(monkeypatch):
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "github_engine2_token", "test-token")
+
+    def handler(request):
+        return httpx.Response(403, json={"message": "Resource not accessible by integration"})
+
+    session = FakeSession()
+    client, engine2 = batch_client(session)
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.post("/v1/engine3/batches", json={"count": 1})
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 202
+    body = response.json()
+    assert body["status"] == "queued"
+    assert body["dispatch"]["started"] is False
+    assert "Actions read and write" in body["dispatch"]["detail"]
+
+
+def test_engine3_worker_drains_queue_then_exits(monkeypatch):
+    from app import worker as worker_module
+
+    monkeypatch.setattr(worker_module, "API_URL", "https://api.example")
+    monkeypatch.setattr(settings, "worker_token", "test-worker")
+    claims = {"count": 0}
+
+    def handler(request):
+        assert request.url.path == "/v1/worker/engine3/claim"
+        assert request.headers["X-Worker-Token"] == "test-worker"
+        claims["count"] += 1
+        if claims["count"] == 1:
+            return httpx.Response(200, json={"id": "batch-1", "niche": "money", "count": 1})
+        return httpx.Response(200, content=b"null")
+
+    seen = []
+
+    async def fake_process(api, batch):
+        seen.append(batch["id"])
+        return True
+
+    monkeypatch.setattr(worker_module, "process_engine3_batch", fake_process)
+    worker_module._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        code = asyncio.run(worker_module.run_engine3_once())
+    finally:
+        worker_module._TRANSPORT = None
+    assert code == 0
+    assert seen == ["batch-1"]
+    assert claims["count"] == 2
+
+
+def test_engine3_worker_exits_non_zero_when_a_batch_fails(monkeypatch):
+    from app import worker as worker_module
+
+    monkeypatch.setattr(worker_module, "API_URL", "https://api.example")
+    monkeypatch.setattr(settings, "worker_token", "test-worker")
+    claims = {"count": 0}
+
+    def handler(request):
+        claims["count"] += 1
+        if claims["count"] == 1:
+            return httpx.Response(200, json={"id": "batch-bad", "niche": "money", "count": 1})
+        return httpx.Response(200, content=b"null")
+
+    async def fake_process(api, batch):
+        return False
+
+    monkeypatch.setattr(worker_module, "process_engine3_batch", fake_process)
+    worker_module._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        code = asyncio.run(worker_module.run_engine3_once())
+    finally:
+        worker_module._TRANSPORT = None
+    assert code == 1
+
+
 def test_write_script_repairs_model_output(monkeypatch):
     monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
     script = make_video()
