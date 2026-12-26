@@ -59,8 +59,8 @@ jobs:
           set +e
           python spike/voice/runner_check.py > /tmp/check.log 2>&1
           status=$?
-          tail -n 80 /tmp/check.log
           cp /tmp/check.log spike/voice/last_run.log
+          tail -n 80 /tmp/check.log
           exit $status
       - name: Upload voice render artifacts
         if: always()
@@ -78,7 +78,8 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add backend/app/engine3/voices/chatterbox_reference.wav spike/voice/result.json spike/voice/last_run.log 2>/dev/null || true
+          git add -f spike/voice/last_run.log 2>/dev/null || true
+          git add backend/app/engine3/voices/chatterbox_reference.wav spike/voice/result.json 2>/dev/null || true
           if ! git diff --cached --quiet; then
             git commit -m 'Voice check result and log'
             git pull --rebase origin feature/engine2-generator-app || true
