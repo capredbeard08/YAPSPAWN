@@ -40,28 +40,32 @@ jobs:
       ENGINE3_HANDLE: ${{ secrets.ENGINE3_HANDLE }}
       ENGINE3_BATCH_ID: ${{ inputs.batch_id }}
       STICK_VOICE_DIR: /tmp/voices
-      # Finished mp4s go here and are uploaded as one small artifact per run.
+      # Engine 3 voice: Chatterbox-Nano on CPU (Kokoro/Piper fallback via STICK_TTS).
+      STICK_TTS: chatterbox
+      STICK_TTS_MODEL: nano
+      # Finished mp4s go here. Each mp4 is also uploaded as its own artifact right
+      # away (engine3-video-...), and the folder is uploaded as engine3-videos.
       ENGINE3_ARTIFACT_DIR: ${{ github.workspace }}/engine3-artifacts
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-media.txt
-      - name: Install FFmpeg, fonts and espeak-ng (Kokoro needs espeak-ng)
+      - name: Install FFmpeg, fonts and espeak-ng (espeak-ng is for the Kokoro/Piper fallback)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core espeak-ng
       - name: Install worker dependencies
         run: |
           python -m pip install --upgrade pip
-          # CPU-only PyTorch keeps the Kokoro install light on the runner.
-          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          # CPU-only PyTorch 2.6.0 is shared by Chatterbox and Kokoro (no second torch).
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
           python -m pip install -r backend/requirements-media.txt
-      - name: Warm up Kokoro voice (falls back to Piper if this fails)
+      - name: Warm up Chatterbox voice (falls back to Piper if this fails)
         working-directory: backend
         continue-on-error: true
         run: |
