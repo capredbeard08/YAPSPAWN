@@ -11,6 +11,12 @@ on:
     # Fallback only: picks up queued batches when the API could not start a run
     # (for example when GITHUB_ENGINE2_TOKEN has no Actions write access).
     - cron: "*/30 * * * *"
+  push:
+    # A change to this workflow starts one test run, and also lets GitHub index
+    # the workflow so the API can dispatch it by name from a non-main branch.
+    branches: [feature/engine2-generator-app]
+    paths:
+      - '.github/workflows/engine3-worker.yml'
 
 permissions:
   contents: read
