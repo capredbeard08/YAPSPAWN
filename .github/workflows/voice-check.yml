@@ -1,0 +1,78 @@
+name: Engine 3 voice check
+
+on:
+  push:
+    branches: [feature/engine2-generator-app]
+    paths:
+      - '.github/workflows/voice-check.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg, fonts and espeak-ng
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core espeak-ng
+      - name: Measure old requirements install
+        run: |
+          python -m venv /tmp/venv-old
+          t0=$(date +%s)
+          /tmp/venv-old/bin/pip install -q --upgrade pip
+          /tmp/venv-old/bin/pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
+          t1=$(date +%s)
+          echo $((t1-t0)) > /tmp/install_torch_seconds.txt
+          /tmp/venv-old/bin/pip install -q yt-dlp boto3 "numpy<2" pillow piper-tts kokoro soundfile -r backend/requirements.txt || true
+          t2=$(date +%s)
+          echo $((t2-t1)) > /tmp/install_old_seconds.txt
+          du -sm /tmp/venv-old/lib/python3.11/site-packages | cut -f1 > /tmp/install_old_size.txt
+      - name: Install new worker dependencies (timed)
+        run: |
+          t0=$(date +%s)
+          python -m pip install -q --upgrade pip
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
+          t1=$(date +%s)
+          python -m pip install -q -r backend/requirements-media.txt
+          t2=$(date +%s)
+          echo $((t2-t1)) > /tmp/install_new_seconds.txt
+          du -sm $(python -c "import site; print(site.getsitepackages()[0])") | cut -f1 > /tmp/install_new_size.txt
+          python -c "import chatterbox, torch, torchaudio; print('torch', torch.__version__, 'torchaudio', torchaudio.__version__)"
+      - name: Run voice and artifact check
+        env:
+          STICK_TTS: chatterbox
+          STICK_TTS_MODEL: nano
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONPATH: backend
+        run: python spike/voice/runner_check.py
+      - name: Upload voice render artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine3-chatterbox-voice-render
+          path: |
+            spike/voice/out
+            spike/voice/result.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Commit reference clip and result
+        if: always()
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add backend/app/engine3/voices/chatterbox_reference.wav spike/voice/result.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m 'Add fixed Chatterbox reference clip and voice render result'
+            git pull --rebase origin feature/engine2-generator-app || true
+            git push origin HEAD:feature/engine2-generator-app
+          fi
