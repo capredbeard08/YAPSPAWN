@@ -17,9 +17,10 @@ import 'youtube_shorts.dart';
 /// the app shows progress, then each finished video to play, share or upload
 /// through the shared YouTube Shorts rules.
 class Engine3Studio extends StatefulWidget {
-  const Engine3Studio({required this.apiBase, required this.token, super.key});
+  const Engine3Studio({required this.apiBase, required this.token, this.onSettings, super.key});
   final String apiBase;
   final String token;
+  final VoidCallback? onSettings;
   @override
   State<Engine3Studio> createState() => Engine3StudioState();
 }
@@ -361,11 +362,11 @@ class Engine3StudioState extends State<Engine3Studio> {
         margin: const EdgeInsets.only(top: 12),
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: bad ? const Color(0xFF34201F) : const Color(0xFF2A2412),
+          color: bad ? studioDangerSoft : studioYellowSoft,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: (bad ? studioDanger : accent).withOpacity(.35)),
+          border: Border.all(color: (bad ? studioDanger : studioYellow).withOpacity(.45)),
         ),
-        child: Text(text, style: const TextStyle(color: Colors.white, height: 1.4)),
+        child: Text(text, style: const TextStyle(color: studioInk, height: 1.4)),
       );
 
   Widget _progressCard(Map<String, dynamic> batch) {
@@ -376,12 +377,12 @@ class Engine3StudioState extends State<Engine3Studio> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           const Expanded(child: Text('Batch rendering in the background', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
-          Text('${(progress * 100).round()}%', style: const TextStyle(color: accent, fontWeight: FontWeight.w900)),
+          Text('${(progress * 100).round()}%', style: const TextStyle(color: studioInk, fontWeight: FontWeight.w900)),
         ]),
         const SizedBox(height: 10),
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(value: progress > 0 ? progress : null, minHeight: 8, color: accent, backgroundColor: Colors.white12),
+          child: LinearProgressIndicator(value: progress > 0 ? progress : null, minHeight: 8, color: studioCoral, backgroundColor: studioBorder),
         ),
         const SizedBox(height: 10),
         Text((batch['detail'] ?? 'Starting...').toString(), style: const TextStyle(color: studioMuted, height: 1.4)),
@@ -415,14 +416,14 @@ class Engine3StudioState extends State<Engine3Studio> {
             const SizedBox(height: 16),
             Row(children: [
               const Expanded(child: Text('Videos in this batch', style: TextStyle(fontWeight: FontWeight.w800))),
-              Text('$count', style: const TextStyle(color: accent, fontSize: 22, fontWeight: FontWeight.w900)),
+              Text('$count', style: const TextStyle(color: studioInk, fontSize: 22, fontWeight: FontWeight.w900)),
             ]),
             Slider(
               value: count.toDouble(),
               min: 1,
               max: 10,
               divisions: 9,
-              activeColor: accent,
+              activeColor: studioCoral,
               label: '$count',
               onChanged: running ? null : (v) => setState(() => count = v.round()),
             ),
@@ -464,11 +465,13 @@ class Engine3StudioState extends State<Engine3Studio> {
     final status = v['status']?.toString() ?? 'queued';
     final ready = status == 'ready';
     final uploaded = v['youtube'] is Map && (v['youtube'] as Map)['video_id'] != null;
-    final color = ready ? accent : (status == 'failed' ? studioDanger : studioMuted);
+    final failed = status == 'failed';
+    final pillBg = failed ? studioDangerSoft : (ready ? studioCoralSoft : studioPanelSoft);
+    final pillFg = failed ? studioDanger : studioInk;
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(16),
-      decoration: studioCard(border: ready ? accent.withOpacity(.25) : null),
+      decoration: studioCard(border: ready ? accent.withOpacity(.55) : null),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
@@ -479,13 +482,13 @@ class Engine3StudioState extends State<Engine3Studio> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
             decoration: BoxDecoration(
-              color: color.withOpacity(.14),
+              color: pillBg,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: color.withOpacity(.45)),
+              border: Border.all(color: pillFg.withOpacity(.25)),
             ),
             child: Text(
               uploaded ? 'UPLOADED' : status.toUpperCase(),
-              style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: color),
+              style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: pillFg),
             ),
           ),
         ]),
@@ -494,7 +497,7 @@ class Engine3StudioState extends State<Engine3Studio> {
           Text(v['subtitle'].toString(), style: const TextStyle(color: studioMuted, fontSize: 11, letterSpacing: 0.6)),
         ],
         const SizedBox(height: 10),
-        if (v['type'] != null) Text(v['type'].toString().toUpperCase(), style: TextStyle(color: accent.withOpacity(.85), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+        if (v['type'] != null) Text(v['type'].toString().toUpperCase(), style: const TextStyle(color: studioMuted, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
         if ((v['caption'] ?? '').toString().isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(v['caption'].toString(), style: const TextStyle(height: 1.4)),
@@ -520,7 +523,7 @@ class Engine3StudioState extends State<Engine3Studio> {
             Expanded(
               child: FilledButton.icon(
                 onPressed: () => openVideo(v),
-                style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 13)),
+                style: FilledButton.styleFrom(backgroundColor: studioCoral, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 13)),
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: const Text('Play'),
               ),
@@ -573,14 +576,14 @@ class Engine3StudioState extends State<Engine3Studio> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               const Expanded(child: Text('Videos per day', style: TextStyle(fontWeight: FontWeight.w800))),
-              Text('$perDay', style: const TextStyle(color: accent, fontSize: 22, fontWeight: FontWeight.w900)),
+              Text('$perDay', style: const TextStyle(color: studioInk, fontSize: 22, fontWeight: FontWeight.w900)),
             ]),
             Slider(
               value: perDay.toDouble(),
               min: 1,
               max: 10,
               divisions: 9,
-              activeColor: accent,
+              activeColor: studioCoral,
               label: '$perDay',
               onChanged: (v) => setState(() => perDay = v.round()),
               onChangeEnd: (_) => loadEstimate(),
@@ -593,7 +596,7 @@ class Engine3StudioState extends State<Engine3Studio> {
                 FilterChip(
                   label: Text(label, style: const TextStyle(fontSize: 12)),
                   selected: false,
-                  selectedColor: accent,
+                  selectedColor: studioYellowSoft,
                   backgroundColor: studioPanelSoft,
                   side: const BorderSide(color: studioBorder),
                   onSelected: (_) {
@@ -613,7 +616,7 @@ class Engine3StudioState extends State<Engine3Studio> {
                 style: TextStyle(color: studioMuted, fontSize: 11, height: 1.4)),
           ]),
         ),
-        if (estimateLoading) const Padding(padding: EdgeInsets.all(18), child: Center(child: CircularProgressIndicator(color: accent))),
+        if (estimateLoading) const Padding(padding: EdgeInsets.all(18), child: Center(child: CircularProgressIndicator(color: studioCoral))),
         for (final row in rows) ...[
           const SizedBox(height: 14),
           Container(
@@ -627,8 +630,8 @@ class Engine3StudioState extends State<Engine3Studio> {
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(color: accent.withOpacity(.14), borderRadius: BorderRadius.circular(8)),
-                  child: const Text('ESTIMATE', style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 0.8)),
+                  decoration: BoxDecoration(color: studioYellowSoft, borderRadius: BorderRadius.circular(8)),
+                  child: const Text('ESTIMATE', style: TextStyle(color: studioInk, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 0.8)),
                 ),
               ]),
               const SizedBox(height: 4),
@@ -667,7 +670,7 @@ class Engine3StudioState extends State<Engine3Studio> {
     );
   }
 
-  static const studioAccentText = studioYellow;
+  static const studioAccentText = studioCoral;
 
   Widget _estimateRow(String label, dynamic range, String Function(dynamic) money, {bool strong = false}) {
     final low = range is Map ? range['low'] : null;
@@ -677,34 +680,48 @@ class Engine3StudioState extends State<Engine3Studio> {
       child: Row(children: [
         Expanded(child: Text(label, style: TextStyle(fontWeight: strong ? FontWeight.w900 : FontWeight.w700, fontSize: strong ? 15 : 13))),
         Text('${money(low)} – ${money(high)} / mo (estimate)',
-            style: TextStyle(color: strong ? accent : Colors.white70, fontWeight: strong ? FontWeight.w900 : FontWeight.w600, fontSize: strong ? 14 : 12)),
+            style: TextStyle(color: strong ? studioInk : studioMuted, fontWeight: strong ? FontWeight.w900 : FontWeight.w600, fontSize: strong ? 14 : 12)),
       ]),
+    );
+  }
+
+  Future<void> openMore() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: studioPanelSoft,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: studioBorder, borderRadius: BorderRadius.circular(4)))),
+            const SizedBox(height: 10),
+            ListTile(leading: const Icon(Icons.settings_outlined), title: const Text('Settings'), onTap: () { Navigator.pop(sheetContext); widget.onSettings?.call(); }),
+          ]),
+        ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final page = tab == 0 ? homeTab() : (tab == 1 ? studioTab() : earningsTab());
-    final nav = NavigationBar(
-      backgroundColor: studioPanel,
-      indicatorColor: accent.withOpacity(.16),
-      selectedIndex: tab,
-      height: 62,
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      onDestinationSelected: (i) {
-        setState(() => tab = i);
-        if (i == 2) loadEstimate();
-      },
-      destinations: const [
-        NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded, color: studioYellow), label: 'Home'),
-        NavigationDestination(icon: Icon(Icons.movie_filter_outlined), selectedIcon: Icon(Icons.movie_filter_rounded, color: studioYellow), label: 'Studio'),
-        NavigationDestination(icon: Icon(Icons.payments_outlined), selectedIcon: Icon(Icons.payments_rounded, color: studioYellow), label: 'Earnings'),
-      ],
-    );
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(bottom: false, child: page),
-      bottomNavigationBar: nav,
+      bottomNavigationBar: FloatingPillBar(
+        icons: const [Icons.home_outlined, Icons.movie_filter_outlined, Icons.payments_outlined, Icons.more_horiz],
+        labels: const ['Home', 'Studio', 'Earnings', 'More'],
+        activeIndex: tab,
+        onTap: (i) {
+          if (i == 3) {
+            openMore();
+            return;
+          }
+          setState(() => tab = i);
+          if (i == 2) loadEstimate();
+        },
+      ),
     );
   }
 }
@@ -773,7 +790,7 @@ class _Engine3PlayerPageState extends State<_Engine3PlayerPage> {
             : error != null
                 ? Center(child: Text(error!, style: const TextStyle(color: studioDanger), textAlign: TextAlign.center))
                 : Column(children: [
-                    Expanded(child: VideoPreview(controller: c!, accent: studioYellow, maxHeight: 640)),
+                    Expanded(child: VideoPreview(controller: c!, accent: studioCoral, maxHeight: 640)),
                     const SizedBox(height: 12),
                     Text('${widget.video['seconds'] ?? ''}s · ${widget.video['type'] ?? ''}', style: const TextStyle(color: studioMuted, fontSize: 12)),
                   ]),
@@ -960,7 +977,7 @@ class _Engine3UploadSheetState extends State<_Engine3UploadSheet> {
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Center(
-            child: Container(width: 44, height: 4, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4))),
+            child: Container(width: 44, height: 4, decoration: BoxDecoration(color: studioBorder, borderRadius: BorderRadius.circular(4))),
           ),
           const SizedBox(height: 14),
           const Text('Upload to YouTube Shorts', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
@@ -1016,11 +1033,11 @@ class _Engine3UploadSheetState extends State<_Engine3UploadSheet> {
             Container(
               padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
-                color: const Color(0xFF34201F),
+                color: studioDangerSoft,
                 borderRadius: BorderRadius.circular(13),
                 border: Border.all(color: studioDanger.withOpacity(.35)),
               ),
-              child: Text(error!, style: const TextStyle(color: Colors.white, height: 1.4)),
+              child: Text(error!, style: const TextStyle(color: studioInk, height: 1.4)),
             ),
           ],
           if (uploaded != null) ...[
@@ -1029,7 +1046,7 @@ class _Engine3UploadSheetState extends State<_Engine3UploadSheet> {
               padding: const EdgeInsets.all(15),
               decoration: studioCard(border: studioYellow.withOpacity(.4)),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('UPLOADED', style: TextStyle(color: studioYellow, fontSize: 17, fontWeight: FontWeight.w900)),
+                const Text('UPLOADED', style: TextStyle(color: studioCoral, fontSize: 17, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 5),
                 SelectableText(uploaded!['url']?.toString() ?? 'Video ${uploaded!['video_id']}', style: const TextStyle(color: studioMuted)),
                 const SizedBox(height: 4),
@@ -1048,7 +1065,7 @@ class _Engine3UploadSheetState extends State<_Engine3UploadSheet> {
             width: double.infinity,
             child: FilledButton.icon(
               onPressed: uploading || uploaded != null ? null : upload,
-              style: FilledButton.styleFrom(backgroundColor: studioYellow, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 16)),
+              style: FilledButton.styleFrom(backgroundColor: studioCoral, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 16)),
               icon: uploading
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.upload_rounded),

@@ -34,7 +34,7 @@ class _DashboardState extends State<Dashboard> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Center(
-              child: Container(width: 44, height: 4, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4))),
+              child: Container(width: 44, height: 4, decoration: BoxDecoration(color: studioBorder, borderRadius: BorderRadius.circular(4))),
             ),
             const SizedBox(height: 16),
             const Text('Settings', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
@@ -68,21 +68,30 @@ class _DashboardState extends State<Dashboard> {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Material(
-        color: selected ? accent : studioPanel,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => setState(() => engine = index),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, size: 16, color: selected ? Colors.black : accent),
-              const SizedBox(width: 6),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text('ENGINE ${index + 1}', style: TextStyle(fontSize: 8, letterSpacing: 1, fontWeight: FontWeight.w900, color: selected ? Colors.black : studioMuted)),
-                Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: selected ? Colors.black : Colors.white)),
+        color: studioPanel,
+        borderRadius: BorderRadius.circular(18),
+        elevation: 0,
+        child: Container(
+          decoration: BoxDecoration(
+            color: selected ? accent.withOpacity(.14) : studioPanel,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: selected ? accent : studioBorder, width: selected ? 1.6 : 1),
+            boxShadow: studioShadow,
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => setState(() => engine = index),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 16, color: selected ? accent : studioMuted),
+                const SizedBox(width: 7),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text('ENGINE ${index + 1}', style: const TextStyle(fontSize: 8, letterSpacing: 1, fontWeight: FontWeight.w900, color: studioMuted)),
+                  Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: studioInk)),
+                ]),
               ]),
-            ]),
+            ),
           ),
         ),
       ),
@@ -117,19 +126,11 @@ class _DashboardState extends State<Dashboard> {
           ),
         ),
         Expanded(
-          child: Theme(
-            data: Theme.of(context).copyWith(
-              colorScheme: Theme.of(context).colorScheme.copyWith(
-                    primary: engine == 0 ? studioLime : (engine == 1 ? studioBlue : studioYellow),
-                    secondary: engine == 0 ? studioLime : (engine == 1 ? studioBlue : studioYellow),
-                  ),
-            ),
-            child: engine == 0
-                ? Engine1Studio(key: const ValueKey('engine1'), apiBase: apiBase, token: widget.token)
-                : (engine == 1
-                    ? Engine2Studio(key: const ValueKey('engine2'), apiBase: apiBase, token: widget.token)
-                    : Engine3Studio(key: const ValueKey('engine3'), apiBase: apiBase, token: widget.token)),
-          ),
+          child: engine == 0
+              ? Engine1Studio(key: const ValueKey('engine1'), apiBase: apiBase, token: widget.token, onSettings: openSettings)
+              : (engine == 1
+                  ? Engine2Studio(key: const ValueKey('engine2'), apiBase: apiBase, token: widget.token, onSettings: openSettings)
+                  : Engine3Studio(key: const ValueKey('engine3'), apiBase: apiBase, token: widget.token, onSettings: openSettings)),
         ),
       ]),
     );
@@ -139,8 +140,9 @@ class _DashboardState extends State<Dashboard> {
 /// Engine 1 · Clipping: the original Syncral studio, re-homed with its own
 /// tabs, lime accent, render thumbnails and a big Make button on home.
 class Engine1Studio extends StatefulWidget {
-  const Engine1Studio({required this.apiBase, required this.token, super.key});
+  const Engine1Studio({required this.apiBase, required this.token, this.onSettings, super.key});
   final String apiBase;
+  final VoidCallback? onSettings;
   final String token;
   @override
   State<Engine1Studio> createState() => _Engine1StudioState();
@@ -363,11 +365,11 @@ class _Engine1StudioState extends State<Engine1Studio> {
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: const Color(0xFF34201F),
+          color: studioDangerSoft,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: studioDanger.withOpacity(.35)),
         ),
-        child: Text(message, style: const TextStyle(color: Colors.white)),
+        child: Text(message, style: const TextStyle(color: studioInk, height: 1.4)),
       );
 
   Widget stat(String label, String value, IconData icon) => Container(
@@ -452,7 +454,7 @@ class _Engine1StudioState extends State<Engine1Studio> {
                   label: Text(category),
                   backgroundColor: studioPanel,
                   side: const BorderSide(color: studioBorder),
-                  labelStyle: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                  labelStyle: const TextStyle(color: studioInk, fontSize: 11, fontWeight: FontWeight.w600),
                   onPressed: () => searchCreators('$category creators'),
                 ),
             ]),
@@ -467,14 +469,14 @@ class _Engine1StudioState extends State<Engine1Studio> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Row(children: [
-                      Icon(entry.value == true ? Icons.check_circle : Icons.radio_button_unchecked, size: 15, color: entry.value == true ? accent : const Color(0xFF777B86)),
+                      Icon(entry.value == true ? Icons.check_circle : Icons.radio_button_unchecked, size: 15, color: entry.value == true ? accent : const Color(0xFF9A948A)),
                       const SizedBox(width: 8),
-                      Expanded(child: Text(entry.key.replaceAll('_', ' '), style: const TextStyle(fontSize: 11, color: Color(0xFFCFD1D7)))),
+                      Expanded(child: Text(entry.key.replaceAll('_', ' '), style: const TextStyle(fontSize: 11, color: studioInk))),
                       Text(entry.value == true ? 'Ready' : 'Not configured', style: const TextStyle(fontSize: 10, color: studioMuted)),
                     ]),
                   ),
                 const SizedBox(height: 5),
-                const Text('Configuration indicators are not live provider tests.', style: TextStyle(fontSize: 10, color: Color(0xFF777B86))),
+                const Text('Configuration indicators are not live provider tests.', style: TextStyle(fontSize: 10, color: studioMuted)),
               ]),
             ),
           ],
@@ -590,8 +592,8 @@ class _Engine1StudioState extends State<Engine1Studio> {
                   Row(children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                      decoration: BoxDecoration(color: accent.withOpacity(.12), borderRadius: BorderRadius.circular(8)),
-                      child: Text((raw['status'] ?? 'unknown').toString().toUpperCase(), style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                      decoration: BoxDecoration(color: studioCoralSoft, borderRadius: BorderRadius.circular(8)),
+                      child: Text((raw['status'] ?? 'unknown').toString().toUpperCase(), style: const TextStyle(color: studioInk, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
                     ),
                     const Spacer(),
                     if (raw['status'] == 'failed')
@@ -642,27 +644,46 @@ class _Engine1StudioState extends State<Engine1Studio> {
     }
   }
 
+  int get pillIndex => tab == 0 ? 0 : (tab == 3 ? 1 : (tab == 1 ? 2 : 3));
+
+  Future<void> openMore() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: studioPanelSoft,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: studioBorder, borderRadius: BorderRadius.circular(4)))),
+            const SizedBox(height: 10),
+            ListTile(leading: const Icon(Icons.people_outline), title: const Text('Creators'), onTap: () { Navigator.pop(sheetContext); setState(() => tab = 2); }),
+            ListTile(leading: const Icon(Icons.send_outlined), title: const Text('Publish'), onTap: () { Navigator.pop(sheetContext); setState(() => tab = 4); }),
+            ListTile(leading: const Icon(Icons.smart_toy_outlined), title: const Text('Autonomy'), onTap: () { Navigator.pop(sheetContext); setState(() => tab = 5); }),
+            const Divider(color: studioBorder),
+            ListTile(leading: const Icon(Icons.settings_outlined), title: const Text('Settings'), onTap: () { Navigator.pop(sheetContext); widget.onSettings?.call(); }),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.transparent,
         body: loading && overview.isEmpty
-            ? const Center(child: CircularProgressIndicator(color: accent))
+            ? const Center(child: CircularProgressIndicator(color: studioCoral))
             : SafeArea(bottom: false, child: body()),
-        bottomNavigationBar: NavigationBar(
-          backgroundColor: studioPanel,
-          indicatorColor: accent.withOpacity(.16),
-          selectedIndex: tab,
-          height: 62,
-          labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
-          onDestinationSelected: (value) => setState(() => tab = value),
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded, color: studioLime), label: 'Home'),
-            NavigationDestination(icon: Icon(Icons.query_stats_outlined), selectedIcon: Icon(Icons.query_stats_rounded, color: studioLime), label: 'Analytics'),
-            NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people_rounded, color: studioLime), label: 'Creators'),
-            NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library_rounded, color: studioLime), label: 'Content'),
-            NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send_rounded, color: studioLime), label: 'Publish'),
-            NavigationDestination(icon: Icon(Icons.smart_toy_outlined), selectedIcon: Icon(Icons.smart_toy_rounded, color: studioLime), label: 'Autonomy'),
-          ],
+        bottomNavigationBar: FloatingPillBar(
+          icons: const [Icons.home_outlined, Icons.video_library_outlined, Icons.query_stats_outlined, Icons.more_horiz],
+          labels: const ['Home', 'Library', 'Insights', 'More'],
+          activeIndex: pillIndex,
+          onTap: (i) {
+            if (i == 0) setState(() => tab = 0);
+            if (i == 1) setState(() => tab = 3);
+            if (i == 2) setState(() => tab = 1);
+            if (i == 3) openMore();
+          },
         ),
       );
 }
@@ -670,9 +691,10 @@ class _Engine1StudioState extends State<Engine1Studio> {
 /// Engine 2 · Film: home with recent film renders and a big Make button, plus
 /// the existing film studio (script, render, review, publish) under its own tab.
 class Engine2Studio extends StatefulWidget {
-  const Engine2Studio({required this.apiBase, required this.token, super.key});
+  const Engine2Studio({required this.apiBase, required this.token, this.onSettings, super.key});
   final String apiBase;
   final String token;
+  final VoidCallback? onSettings;
   @override
   State<Engine2Studio> createState() => _Engine2StudioState();
 }
@@ -757,8 +779,8 @@ class _Engine2StudioState extends State<Engine2Studio> {
               Container(
                 margin: const EdgeInsets.only(top: 12),
                 padding: const EdgeInsets.all(13),
-                decoration: BoxDecoration(color: const Color(0xFF1A2233), borderRadius: BorderRadius.circular(14), border: Border.all(color: accent.withOpacity(.35))),
-                child: Text(error!, style: const TextStyle(color: Colors.white, height: 1.4)),
+                decoration: BoxDecoration(color: studioDangerSoft, borderRadius: BorderRadius.circular(14), border: Border.all(color: studioDanger.withOpacity(.35))),
+                child: Text(error!, style: const TextStyle(color: studioInk, height: 1.4)),
               ),
             const SizedBox(height: 20),
             const Text('YOUR FILMS', style: TextStyle(color: studioMuted, fontSize: 11, letterSpacing: 1.2, fontWeight: FontWeight.w800)),
@@ -792,24 +814,114 @@ class _Engine2StudioState extends State<Engine2Studio> {
         ),
       );
 
+  Widget recentTab() => RefreshIndicator(
+        onRefresh: loadRuns,
+        color: studioCoral,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 30),
+          children: [
+            const Text('Recent films', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 4),
+            const Text('Every film render in this workspace, newest first.', style: TextStyle(color: studioMuted, fontSize: 12)),
+            const SizedBox(height: 14),
+            if (error != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(color: studioDangerSoft, borderRadius: BorderRadius.circular(14), border: Border.all(color: studioDanger.withOpacity(.35))),
+                child: Text(error!, style: const TextStyle(color: studioInk, height: 1.4)),
+              ),
+            if (loading && runs.isEmpty)
+              const Padding(padding: EdgeInsets.all(18), child: Center(child: CircularProgressIndicator(color: studioCoral)))
+            else if (runs.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: studioCard(),
+                child: const Text('No film renders yet. Tap the plus on Home to write and render one.', style: TextStyle(color: studioMuted, height: 1.4)),
+              )
+            else
+              for (final item in runs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Material(
+                    color: studioPanel,
+                    borderRadius: BorderRadius.circular(20),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => setState(() => tab = 1),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: studioCard(),
+                        child: Row(children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(color: studioBlueSoft, borderRadius: BorderRadius.circular(14)),
+                            child: const Icon(Icons.movie_creation_outlined, color: studioBlue),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(whenLabel(item), style: const TextStyle(fontWeight: FontWeight.w900, color: studioInk)),
+                              const SizedBox(height: 3),
+                              Text((item['branch'] ?? '').toString(), style: const TextStyle(color: studioMuted, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ]),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                            decoration: BoxDecoration(color: studioCoralSoft, borderRadius: BorderRadius.circular(10)),
+                            child: Text(statusLabel(item).toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: studioInk)),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      );
+
+  Future<void> openMore() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: studioPanelSoft,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: studioBorder, borderRadius: BorderRadius.circular(4)))),
+            const SizedBox(height: 10),
+            ListTile(leading: const Icon(Icons.settings_outlined), title: const Text('Settings'), onTap: () { Navigator.pop(sheetContext); widget.onSettings?.call(); }),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         backgroundColor: Colors.transparent,
-        body: SafeArea(bottom: false, child: tab == 0 ? homeTab() : Engine2Page(apiBase: widget.apiBase, token: widget.token, accent: accent)),
-        bottomNavigationBar: NavigationBar(
-          backgroundColor: studioPanel,
-          indicatorColor: accent.withOpacity(.16),
-          selectedIndex: tab,
-          height: 62,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (value) {
+        body: SafeArea(
+          bottom: false,
+          child: tab == 0
+              ? homeTab()
+              : (tab == 1
+                  ? Engine2Page(apiBase: widget.apiBase, token: widget.token, accent: studioCoral)
+                  : recentTab()),
+        ),
+        bottomNavigationBar: FloatingPillBar(
+          icons: const [Icons.home_outlined, Icons.movie_creation_outlined, Icons.video_library_outlined, Icons.more_horiz],
+          labels: const ['Home', 'Film studio', 'Recent', 'More'],
+          activeIndex: tab,
+          onTap: (value) {
+            if (value == 3) {
+              openMore();
+              return;
+            }
             setState(() => tab = value);
             if (value == 0) loadRuns();
           },
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded, color: studioBlue), label: 'Home'),
-            NavigationDestination(icon: Icon(Icons.movie_creation_outlined), selectedIcon: Icon(Icons.movie_creation_rounded, color: studioBlue), label: 'Film studio'),
-          ],
         ),
       );
 }

@@ -4,10 +4,10 @@ import 'package:http/http.dart' as http;
 import 'app_events.dart';
 import 'youtube_shorts.dart';
 
-const studioLime = Color(0xFFB8FF00);
-const studioPurple = Color(0xFF8B35FF);
-const studioPanel = Color(0xFF17191F);
-const studioMuted = Color(0xFF9A9DA8);
+const studioLime = Color(0xFFF2693C);
+const studioPurple = Color(0xFF7A4BEA);
+const studioPanel = Color(0xFFFFFFFF);
+const studioMuted = Color(0xFF5F5A52);
 
 Future<http.Response> _getWithWakeRetry(
   Uri uri, {
@@ -79,7 +79,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         const Expanded(child: Text('Analytics', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900))),
         Container(padding: const EdgeInsets.symmetric(horizontal: 12), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(12)),
           child: DropdownButtonHideUnderline(child: DropdownButton<int>(
-            value: range, dropdownColor: studioPanel, style: const TextStyle(color: Colors.white),
+            value: range, dropdownColor: studioPanel, style: const TextStyle(color: Color(0xFF141414)),
             items: const [7, 30, 90].map((v) => DropdownMenuItem(value: v, child: Text('$v days'))).toList(),
             onChanged: (v) => setState(() => range = v ?? 30),
           )),
@@ -92,8 +92,8 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
         children: [
           _metric('CLIPS CREATED', completed.toString(), Icons.movie_creation_outlined, studioLime),
           _metric('SUCCESS RATE', '$success%', Icons.task_alt, studioPurple),
-          _metric('INCOMING JOBS', jobs.length.toString(), Icons.input_rounded, Colors.white),
-          _metric('FAILED JOBS', failed.toString(), Icons.error_outline, const Color(0xFFFF765E)),
+          _metric('INCOMING JOBS', jobs.length.toString(), Icons.input_rounded, Color(0xFF141414)),
+          _metric('FAILED JOBS', failed.toString(), Icons.error_outline, const Color(0xFFB3261E)),
         ],
       ),
       const SizedBox(height: 18),
@@ -150,7 +150,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           Expanded(child: _miniMetric('Monitoring', widget.creators.where((c) => c['monitor_enabled'] == true).length.toString())),
         ])),
       const SizedBox(height: 14),
-      Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: const Color(0xFF25202F), borderRadius: BorderRadius.circular(16), border: Border.all(color: studioPurple.withOpacity(.5))),
+      Container(padding: const EdgeInsets.all(15), decoration: BoxDecoration(color: const Color(0xFFEDE5FF), borderRadius: BorderRadius.circular(16), border: Border.all(color: studioPurple.withOpacity(.35))),
         child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [Icon(Icons.insights_rounded, color: studioLime), SizedBox(width: 9), Text('Platform audience insights', style: TextStyle(fontWeight: FontWeight.w800))]),
           SizedBox(height: 8),
@@ -161,14 +161,14 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   }
 
   Widget _metric(String label, String value, IconData icon, Color accent) => Container(
-    padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(17), border: Border.all(color: Colors.white.withOpacity(.06))),
+    padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(17), border: Border.all(color: const Color(0xFFE6DFD2))),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
       Icon(icon, color: accent, size: 21), Text(value, style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w900)),
       Text(label, style: const TextStyle(color: studioMuted, fontSize: 9, letterSpacing: 1, fontWeight: FontWeight.w800)),
     ]),
   );
   Widget _panel({required String title, required String subtitle, required Widget child}) => Container(
-    padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(.06))),
+    padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE6DFD2))),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)), const SizedBox(height: 3),
       Text(subtitle, style: const TextStyle(color: studioMuted, fontSize: 11)), const SizedBox(height: 16), child,
@@ -193,7 +193,7 @@ class PublishingPage extends StatelessWidget {
       const SizedBox(height: 5),
       const Text('Review completed clips and send them to connected channels.', style: TextStyle(color: studioMuted)),
       const SizedBox(height: 18),
-      Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(17)),
+      Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(17), border: Border.all(color: const Color(0xFFE6DFD2))),
         child: Row(children: [
           const Icon(Icons.calendar_month_rounded, color: studioLime, size: 28), const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -205,7 +205,7 @@ class PublishingPage extends StatelessWidget {
       const SizedBox(height: 14),
       if (ready.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('Completed clips will appear here when processing finishes.', style: TextStyle(color: studioMuted))),
       for (final raw in ready) Container(margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(15)),
+        decoration: BoxDecoration(color: studioPanel, borderRadius: BorderRadius.circular(15), border: Border.all(color: const Color(0xFFE6DFD2))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(raw['metadata_json']?['title'] ?? raw['source_url'] ?? 'Completed clip', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 10),
@@ -371,7 +371,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
         const SizedBox(height:5),
         const Text('You authorise Syncral once. It handles the routine work from there.',style:TextStyle(color:studioMuted)),
         const SizedBox(height:18),
-        Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18)),
+        Container(padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18),border:Border.all(color:const Color(0xFFE6DFD2))),
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Row(children:[
               Icon(active?Icons.play_circle_fill:Icons.pause_circle_filled,color:active?studioLime:studioMuted,size:28),
@@ -389,7 +389,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
         ),
         const SizedBox(height:14),
         if(!activated)...[
-          Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18)),
+          Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18),border:Border.all(color:const Color(0xFFE6DFD2))),
             child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               const Text('One-time setup',style:TextStyle(fontWeight:FontWeight.w900,fontSize:18)),
               const SizedBox(height:8),
@@ -426,7 +426,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
             ]),
           ),
         ] else ...[
-          Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18)),
+          Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:studioPanel,borderRadius:BorderRadius.circular(18),border:Border.all(color:const Color(0xFFE6DFD2))),
             child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
               Text('Connected channel',style:TextStyle(color:studioMuted,fontSize:12)),
               const SizedBox(height:5),
@@ -461,7 +461,7 @@ class _AutonomyPageState extends State<AutonomyPage> {
             ]),
           ),
         ],
-        if(error!=null)...[const SizedBox(height:12),Text(error!,style:const TextStyle(color:Color(0xFFFF765E)))],
+        if(error!=null)...[const SizedBox(height:12),Text(error!,style:const TextStyle(color:Color(0xFFB3261E)))],
         const SizedBox(height:18),
         const Text('Content territory: all categories — entertainment, education, technology, business, lifestyle, news, sports and more. Discovery and processing begin only after you activate Syncral.',style:TextStyle(color:studioMuted,fontSize:12,height:1.45)),
       ]),

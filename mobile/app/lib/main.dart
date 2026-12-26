@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'app_events.dart';
 import 'dashboard.dart';
+import 'studio_theme.dart';
 
 const apiBase = String.fromEnvironment(
   'SYNCRAL_API_BASE_URL',
@@ -90,7 +91,7 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
     final pop = CurvedAnimation(parent: _controller, curve: Curves.easeOutBack);
     final fade = CurvedAnimation(parent: _controller, curve: Curves.easeIn);
     return Scaffold(
-      backgroundColor: const Color(0xFF08090B),
+      backgroundColor: studioBg,
       body: Center(
         child: AnimatedBuilder(
           animation: _controller,
@@ -106,12 +107,12 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
                   const Text(
                     'Syncral',
                     style: TextStyle(
-                      color: Color(0xFFB8FF00),
+                      color: studioInk,
                       fontSize: 30,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 3.2,
                       shadows: [
-                        Shadow(color: Color(0xFF8B35FF), blurRadius: 16, offset: Offset(0, 3)),
+                        Shadow(color: studioCoral, blurRadius: 14, offset: Offset(0, 3)),
                       ],
                     ),
                   ),
@@ -119,7 +120,7 @@ class _BrandSplashScreenState extends State<BrandSplashScreen>
                   const Text(
                     'CLIPS WORTH LOSING BRAIN CELLS OVER',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white60, fontSize: 9, letterSpacing: 1.5),
+                    style: TextStyle(color: studioMuted, fontSize: 9, letterSpacing: 1.5),
                   ),
                 ],
               ),
@@ -141,37 +142,74 @@ class SyncralApp extends StatelessWidget {
         theme: ThemeData(
           useMaterial3: true,
           colorScheme: ColorScheme.fromSeed(
-            seedColor: const Color(0xFFB8FF00),
-            brightness: Brightness.dark,
-            surface: const Color(0xFF101115),
-          ).copyWith(primary: const Color(0xFFB8FF00), secondary: const Color(0xFF8B35FF), surface: const Color(0xFF101115)),
-          scaffoldBackgroundColor: const Color(0xFF101115),
+            seedColor: studioCoral,
+            brightness: Brightness.light,
+            surface: studioPanel,
+          ).copyWith(
+            primary: studioCoral,
+            onPrimary: Colors.black,
+            secondary: studioCoral,
+            surface: studioPanel,
+            onSurface: studioInk,
+            error: studioDanger,
+          ),
+          scaffoldBackgroundColor: studioBg,
+          canvasColor: studioPanel,
+          dividerColor: studioBorder,
           appBarTheme: const AppBarTheme(
-            backgroundColor: Color(0xFF101115),
-            foregroundColor: Colors.white,
+            backgroundColor: studioBg,
+            surfaceTintColor: Colors.transparent,
+            foregroundColor: studioInk,
             elevation: 0,
             centerTitle: false,
           ),
           cardTheme: CardThemeData(
-            color: Color(0xFF17191F),
+            color: studioPanel,
+            surfaceTintColor: Colors.transparent,
             elevation: 0,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: const BorderSide(color: Color(0xFF292B33)),
+              borderRadius: BorderRadius.circular(22),
+              side: const BorderSide(color: studioBorder),
             ),
           ),
+          dialogTheme: const DialogThemeData(backgroundColor: studioPanel, surfaceTintColor: Colors.transparent),
+          listTileTheme: const ListTileThemeData(textColor: studioInk, iconColor: studioInk),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              backgroundColor: studioCoral,
+              foregroundColor: Colors.black,
+              textStyle: const TextStyle(fontWeight: FontWeight.w800),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: studioInk,
+              side: const BorderSide(color: studioBorder),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+          textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: studioCoral)),
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
-            fillColor: const Color(0xFF17191F),
+            fillColor: studioPanel,
+            labelStyle: const TextStyle(color: studioMuted),
+            helperStyle: const TextStyle(color: studioMuted),
+            hintStyle: const TextStyle(color: studioMuted),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(13),
-              borderSide: const BorderSide(color: Color(0xFF292B33)),
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: studioBorder),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(13),
-              borderSide: const BorderSide(color: Color(0xFF292B33)),
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: studioBorder),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: studioCoral, width: 1.6),
             ),
           ),
+          textTheme: ThemeData.light().textTheme.apply(bodyColor: studioInk, displayColor: studioInk),
         ),
         home: const BrandSplashScreen(),
       );
@@ -390,7 +428,7 @@ class _LoginPageState extends State<LoginPage> {
                       width: 86,
                       height: 86,
                       decoration: BoxDecoration(
-                        color: const Color(0xFFB8FF00).withOpacity(.12),
+                        color: studioCoralSoft,
                         borderRadius: BorderRadius.circular(18),
                       ),
                       child: ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.asset('assets/yapspawn_mascot.png', fit: BoxFit.cover)),
@@ -401,23 +439,23 @@ class _LoginPageState extends State<LoginPage> {
                             fontSize: 13,
                             letterSpacing: 3,
                             fontWeight: FontWeight.w800,
-                            color: const Color(0xFFB8FF00))),
+                            color: studioCoral)),
                     const SizedBox(height: 8),
                     const Text('Your clipping command centre.',
                         style: TextStyle(fontSize: 27, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 9),
                     const Text(
                       'Connect to your cloud server. Video acquisition and rendering stay off your phone.',
-                      style: TextStyle(color: Colors.black54, height: 1.5),
+                      style: TextStyle(color: studioMuted, height: 1.5),
                     ),
                     const SizedBox(height: 25),
                     const Text(
                       'Sign in with your authorised Google account. Your session stays securely on this device.',
-                      style: TextStyle(color: Colors.white70, height: 1.5),
+                      style: TextStyle(color: studioMuted, height: 1.5),
                     ),
                     if (error != null) ...[
                       const SizedBox(height: 10),
-                      Text(error!, style: const TextStyle(color: const Color(0xFFFF765E))),
+                      Text(error!, style: const TextStyle(color: const Color(0xFFB3261E))),
                     ],
                     const SizedBox(height: 14),
                     SizedBox(

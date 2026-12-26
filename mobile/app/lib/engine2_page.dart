@@ -13,7 +13,7 @@ import 'package:video_player/video_player.dart';
 
 import 'engine2_sample.dart';
 import 'youtube_shorts.dart';
-import 'studio_pages.dart' show studioLime, studioMuted, studioPanel;
+import 'studio_theme.dart' show studioLime, studioMuted, studioPanel, filmDarkTheme;
 
 /// Engine 2 inside the app: render a narrated map film, review it, then upload.
 /// The server starts the GitHub render and keeps the GitHub token; the phone
@@ -476,7 +476,7 @@ class _Engine2PageState extends State<Engine2Page> {
   BoxDecoration get cardDecoration => BoxDecoration(
         color: studioPanel,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: const Color(0xFFE6DFD2)),
       );
 
   Widget label(String text) => Padding(
@@ -789,7 +789,11 @@ class _Engine2PageState extends State<Engine2Page> {
   Widget build(BuildContext context) {
     final controller = player;
     final progress = (run?['progress'] as num?)?.toDouble();
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 30), children: [
+    return Theme(
+      data: filmDarkTheme(),
+      child: ColoredBox(
+        color: const Color(0xFF101115),
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 30), children: [
       Row(children: [
         const Expanded(child: Text('Engine 2', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900))),
         IconButton(
@@ -821,6 +825,8 @@ class _Engine2PageState extends State<Engine2Page> {
       if (notice != null) callout(notice!, bad: false),
       if (sharing) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Getting the video ready to share...', style: TextStyle(color: studioMuted))),
       recentRenders(),
-    ]);
+    ]),
+      ),
+    );
   }
 }

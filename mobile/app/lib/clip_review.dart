@@ -5,10 +5,11 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'app_events.dart';
 import 'youtube_shorts.dart';
+import 'studio_theme.dart';
 
-const _lime = Color(0xFFB8FF00);
+const _lime = studioCoral;
 const _panel = Color(0xFF17191F);
-const _muted = Color(0xFF9A9DA8);
+const _muted = Color(0xFFB8B5AE);
 
 class ClipReviewScreen extends StatefulWidget {
   const ClipReviewScreen({required this.apiBase, required this.token, required this.job, super.key});
@@ -189,7 +190,10 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = player;
-    return Scaffold(
+    return Theme(
+      data: filmDarkTheme(),
+      child: Scaffold(
+      backgroundColor: const Color(0xFF101115),
       appBar: AppBar(title: const Text('YouTube publishing'), actions: [
         IconButton(tooltip: 'Refresh channels', onPressed: busy ? null : loadChannels, icon: const Icon(Icons.refresh_rounded)),
       ]),
@@ -285,6 +289,7 @@ class _ClipReviewScreenState extends State<ClipReviewScreen> {
         ],
         if (error != null) ...[const SizedBox(height: 12), _notice(error!)],
       ]),
+      ),
     );
   }
 

@@ -5,6 +5,8 @@ import 'package:syncral/studio_pages.dart';
 import 'package:syncral/dashboard.dart';
 import 'package:syncral/engine3_page.dart';
 
+import 'package:syncral/studio_theme.dart';
+
 void main() {
   testWidgets('Syncral login screen renders', (tester) async {
     await tester.pumpWidget(MaterialApp(home: LoginPage(onConnected: (_) {})));
@@ -86,11 +88,12 @@ void main() {
     await tester.pump();
     expect(find.text('Stick Studio'), findsOneWidget);
     expect(find.text("Make today's batch"), findsOneWidget);
-    await tester.tap(find.text('Studio').last);
+    expect(find.byType(FloatingPillBar), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.movie_filter_outlined));
     await tester.pump();
     expect(find.text('Batch studio'), findsOneWidget);
     expect(find.byType(Slider), findsOneWidget);
-    await tester.tap(find.text('Earnings').last);
+    await tester.tap(find.byIcon(Icons.payments_outlined));
     await tester.pump();
     expect(find.text('Earnings estimate'), findsOneWidget);
     expect(find.textContaining('estimate'), findsWidgets);
