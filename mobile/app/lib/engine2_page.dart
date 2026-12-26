@@ -19,9 +19,10 @@ import 'studio_pages.dart' show studioLime, studioMuted, studioPanel;
 /// The server starts the GitHub render and keeps the GitHub token; the phone
 /// only talks to the Syncral API.
 class Engine2Page extends StatefulWidget {
-  const Engine2Page({required this.apiBase, required this.token, super.key});
+  const Engine2Page({required this.apiBase, required this.token, this.accent = studioLime, super.key});
   final String apiBase;
   final String token;
+  final Color accent;
   @override
   State<Engine2Page> createState() => _Engine2PageState();
 }
@@ -489,7 +490,7 @@ class _Engine2PageState extends State<Engine2Page> {
         decoration: BoxDecoration(
           color: bad ? const Color(0xFF34201F) : const Color(0xFF1F2A12),
           borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: (bad ? const Color(0xFFFF765E) : studioLime).withOpacity(.35)),
+          border: Border.all(color: (bad ? const Color(0xFFFF765E) : widget.accent).withOpacity(.35)),
         ),
         child: Text(text, style: const TextStyle(color: Colors.white, height: 1.4)),
       );
@@ -520,7 +521,7 @@ class _Engine2PageState extends State<Engine2Page> {
             onPressed: busy ? null : generate,
             icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.auto_awesome),
             label: const Text('Make a film'),
-            style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
+            style: FilledButton.styleFrom(backgroundColor: widget.accent, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
           ),
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -577,7 +578,7 @@ class _Engine2PageState extends State<Engine2Page> {
           onPressed: busy ? null : renderDraft,
           icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.movie_creation_outlined),
           label: const Text('Render this film'),
-          style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
+          style: FilledButton.styleFrom(backgroundColor: widget.accent, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
         ),
         const SizedBox(height: 8),
         Row(children: [
@@ -600,7 +601,7 @@ class _Engine2PageState extends State<Engine2Page> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(heading, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 12),
-          LinearProgressIndicator(value: value, color: studioLime, backgroundColor: Colors.white12),
+          LinearProgressIndicator(value: value, color: widget.accent, backgroundColor: Colors.white12),
           const SizedBox(height: 10),
           Text(detail ?? 'Starting...', style: const TextStyle(color: studioMuted, height: 1.4)),
           if (notice != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(notice!, style: const TextStyle(color: Color(0xFFFF765E), fontSize: 12))),
@@ -633,7 +634,7 @@ class _Engine2PageState extends State<Engine2Page> {
                   child: VideoProgressIndicator(
                     controller,
                     allowScrubbing: true,
-                    colors: const VideoProgressColors(playedColor: studioLime, bufferedColor: Colors.white54, backgroundColor: Colors.black26),
+                    colors: VideoProgressColors(playedColor: widget.accent, bufferedColor: Colors.white54, backgroundColor: Colors.black26),
                   ),
                 ),
               ]),
@@ -711,7 +712,7 @@ class _Engine2PageState extends State<Engine2Page> {
         onPressed: uploading || uploaded != null ? null : upload,
         icon: uploading ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_rounded),
         label: Text(uploaded != null ? 'Uploaded' : 'Upload to YouTube'),
-        style: FilledButton.styleFrom(backgroundColor: studioLime, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
+        style: FilledButton.styleFrom(backgroundColor: widget.accent, foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 15)),
       ),
       if (uploaded != null) resultCard(uploaded!),
       const SizedBox(height: 10),
@@ -733,7 +734,7 @@ class _Engine2PageState extends State<Engine2Page> {
       padding: const EdgeInsets.all(15),
       decoration: cardDecoration,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(result['already_published'] == true ? 'ALREADY UPLOADED' : 'UPLOADED', style: const TextStyle(color: studioLime, fontSize: 18, fontWeight: FontWeight.w900)),
+        Text(result['already_published'] == true ? 'ALREADY UPLOADED' : 'UPLOADED', style: TextStyle(color: widget.accent, fontSize: 18, fontWeight: FontWeight.w900)),
         const SizedBox(height: 6),
         SelectableText(result['url']?.toString() ?? 'Video ${result['video_id']}', style: const TextStyle(color: studioMuted)),
         const SizedBox(height: 4),
@@ -778,7 +779,7 @@ class _Engine2PageState extends State<Engine2Page> {
           child: ListTile(
             onTap: busy || preparing ? null : () => openRecent(item),
             title: Text(whenLabel(item), style: const TextStyle(fontWeight: FontWeight.w700)),
-            trailing: Text(statusLabel(item), style: TextStyle(color: statusLabel(item) == 'Ready' ? studioLime : studioMuted, fontWeight: FontWeight.w800)),
+            trailing: Text(statusLabel(item), style: TextStyle(color: statusLabel(item) == 'Ready' ? widget.accent : studioMuted, fontWeight: FontWeight.w800)),
           ),
         ),
     ]);

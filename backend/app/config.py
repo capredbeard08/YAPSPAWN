@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     github_engine2_ref: str = "engine2-sync-fix"
     github_engine2_workflow: str = "engine2-render.yml"
     engine2_cache_dir: str = "/tmp/syncral-engine2"
+    # Engine 3 (stick studio): Cerebras primary writer, Groq fallback.
+    cerebras_api_key: str = ""
+    cerebras_model: str = "gpt-oss-120b"
+    groq_api_key: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "openai/gpt-oss-120b"
+    engine3_handle: str = ""
+    engine3_voice_dir: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

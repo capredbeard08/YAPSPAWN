@@ -263,11 +263,152 @@ async def process_youtube_publish(api, task):
 
 
 
+async def process_engine3_batch(api, batch):
+    """Write, validate and render a day's stick-figure batch inside the worker."""
+    import time
+
+    from app.engine3 import render as engine3_render
+    from app.engine3 import writer
+    from app.engine3.rules import (
+        MIN_SECONDS,
+        build_captions_md,
+        build_posting_sheet,
+        estimate_seconds,
+        mix_for_count,
+    )
+
+    batch_id = batch["id"]
+    niche = batch.get("niche") or "money, mindset and psychology"
+    count = max(1, min(10, int(batch.get("count") or 1)))
+    handle = batch.get("handle") or ""
+    history = list(batch.get("history") or [])
+    plan = mix_for_count(count)
+    work_dir = Path("/tmp/yapspawn-engine3") / batch_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+    states = []
+    used_titles = list(history)
+    used_hooks = []
+
+    def payload():
+        return [{
+            "position": s["position"],
+            "video": s.get("video"),
+            "status": s["status"],
+            "seconds": s.get("seconds"),
+            "storage_key": s.get("storage_key"),
+            "output_url": s.get("output_url"),
+            "error": s.get("error"),
+        } for s in states]
+
+    async def report(stage, detail, progress):
+        try:
+            response = await api.post(
+                f"/v1/worker/engine3/{batch_id}/progress",
+                json={"worker_id": WORKER_ID, "stage": stage, "detail": detail[:480],
+                      "progress": round(max(0.0, min(1.0, progress)), 3), "videos": payload()},
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            logger.warning("Engine 3 progress report failed batch=%s (%s)", batch_id, type(exc).__name__)
+
+    async def fail(reason):
+        try:
+            response = await api.post(
+                f"/v1/worker/engine3/{batch_id}/fail",
+                json={"worker_id": WORKER_ID, "reason": reason[:1800], "videos": payload()},
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            logger.warning("Engine 3 fail report failed batch=%s (%s)", batch_id, type(exc).__name__)
+
+    last_model_call = 0.0
+    try:
+        for i in range(count):
+            position = i + 1
+            video_type = plan[i] if i < len(plan) else "money truth"
+            state = {"position": position, "video": None, "status": "writing"}
+            states.append(state)
+            await report("writing", f"Writing script {position} of {count} ({video_type}).", (i + 0.1) / count)
+            if last_model_call:
+                wait = 15.0 - (time.monotonic() - last_model_call)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            try:
+                video, problems = await writer.write_script(
+                    niche, video_type, position, count, used_titles, used_hooks,
+                )
+                last_model_call = time.monotonic()
+            except writer.WriterConfigError as exc:
+                state.update(status="failed", error=str(exc))
+                await fail(str(exc))
+                return
+            except Exception as exc:
+                logger.exception("Engine 3 script failed batch=%s position=%s", batch_id, position)
+                state.update(status="failed", error=(type(exc).__name__ + ": " + str(exc))[:600])
+                continue
+            state["video"] = video
+            used_titles.append(" ".join(video.get("TITLE") or []))
+            beats = video.get("BEATS") or []
+            if beats:
+                used_hooks.append(str(beats[0].get("sentence") or "")[:80])
+            est = estimate_seconds(beats)
+            if est < MIN_SECONDS:
+                state.update(status="failed", error=f"Script is about {est:.0f}s, under the 1 minute minimum.")
+                await report("rendering", f"Script {position} was too short and skipped.", (i + 1) / count)
+                continue
+            state["status"] = "rendering"
+            await report("rendering", f"Rendering video {position} of {count}: {' '.join(video.get('TITLE') or [])}", (i + 0.4) / count)
+            try:
+                slug = str(video.get("slug") or f"video-{position}")
+                out = work_dir / (slug + ".mp4")
+                duration = await asyncio.to_thread(engine3_render.render_video, video, str(out), position, handle)
+                state["seconds"] = round(float(duration), 1)
+                if duration < MIN_SECONDS:
+                    state.update(status="failed", error=f"Rendered video was {duration:.1f}s, under the 1 minute minimum.")
+                else:
+                    key = f"engine3/{batch_id}/{slug}.mp4"
+                    url = await asyncio.to_thread(upload_to_storage, out, key)
+                    state.update(status="ready", storage_key=key, output_url=url)
+                try:
+                    out.unlink(missing_ok=True)
+                    Path(str(out) + ".srt").unlink(missing_ok=True)
+                    Path(str(out) + ".voiceover.txt").unlink(missing_ok=True)
+                except OSError:
+                    pass
+            except Exception as exc:
+                logger.exception("Engine 3 render failed batch=%s position=%s", batch_id, position)
+                state.update(status="failed", error=("Render failed: " + type(exc).__name__ + ": " + str(exc))[:600])
+            await report("rendering", f"Finished {position} of {count}.", (i + 1) / count)
+        ready = [s for s in states if s.get("status") == "ready" and s.get("video")]
+        if not ready:
+            errors = [s.get("error") for s in states if s.get("error")]
+            await fail("No video finished. " + (errors[0] if errors else "Check the worker log."))
+            return
+        rendered = [{**s["video"], "seconds": s.get("seconds")} for s in ready]
+        sheet = build_posting_sheet(rendered)
+        captions = build_captions_md(rendered)
+        response = await api.post(
+            f"/v1/worker/engine3/{batch_id}/complete",
+            json={"worker_id": WORKER_ID, "videos": payload(), "posting_sheet": sheet, "captions_md": captions},
+        )
+        response.raise_for_status()
+        logger.info("Engine 3 batch %s completed: %s of %s videos ready", batch_id, len(ready), count)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("Engine 3 batch %s failed (%s)", batch_id, type(exc).__name__)
+        await fail(type(exc).__name__ + ": " + str(exc))
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 async def run():
     if not API_URL:
         raise RuntimeError("YAPSPAWN_API_URL must be configured for the remote worker")
     if not settings.worker_token:
         raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
+    if settings.engine3_voice_dir and not os.environ.get("STICK_VOICE_DIR"):
+        os.environ["STICK_VOICE_DIR"] = settings.engine3_voice_dir
 
     # Worker routes authenticate exclusively with the dedicated worker token.
     # Owner sessions protect user routes; the removed legacy app token is not
@@ -315,6 +456,18 @@ async def run():
                 youtube_task = youtube_response.json()
                 if youtube_task:
                     await process_youtube_publish(api, youtube_task)
+                    continue
+
+                try:
+                    engine3_response = await api.post("/v1/worker/engine3/claim", json={"worker_id": WORKER_ID})
+                    engine3_response.raise_for_status()
+                    engine3_batch = engine3_response.json()
+                except Exception as exc:
+                    logger.warning("Engine 3 claim failed (%s)", type(exc).__name__)
+                    engine3_batch = None
+                if engine3_batch:
+                    logger.info("Claimed Engine 3 batch %s", engine3_batch.get("id"))
+                    await process_engine3_batch(api, engine3_batch)
                     continue
 
                 response = await api.post("/v1/worker/claim", json={"worker_id": WORKER_ID})

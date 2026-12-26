@@ -1,3 +1,6 @@
 -r requirements.txt
 yt-dlp[default]>=2025.1.15
 boto3>=1.35,<2
+numpy>=1.26,<3
+pillow>=10.0,<12
+piper-tts>=1.2,<2

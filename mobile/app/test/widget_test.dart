@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:syncral/main.dart';
 import 'package:syncral/studio_pages.dart';
+import 'package:syncral/dashboard.dart';
+import 'package:syncral/engine3_page.dart';
 
 void main() {
   testWidgets('Syncral login screen renders', (tester) async {
@@ -60,4 +62,39 @@ void main() {
     );
     expect(find.text('No source activity in this period yet.'), findsOneWidget);
   });
+
+  testWidgets('engine switcher swaps the whole studio', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Dashboard(token: 'test-token', onLogout: _noop)));
+    await tester.pump();
+    expect(find.text('ENGINE 1'), findsOneWidget);
+    expect(find.text('ENGINE 2'), findsOneWidget);
+    expect(find.text('ENGINE 3'), findsOneWidget);
+    expect(find.text('Clipping'), findsWidgets);
+    await tester.tap(find.text('Stick studio'));
+    await tester.pump();
+    expect(find.text('Stick Studio'), findsOneWidget);
+    expect(find.text("Make today's batch"), findsOneWidget);
+    await tester.tap(find.text('Film'));
+    await tester.pump();
+    expect(find.text('Make a film'), findsWidgets);
+  });
+
+  testWidgets('stick studio shows niche, count and the make button', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(body: Engine3Studio(apiBase: 'https://example.invalid', token: 'test-token')),
+    ));
+    await tester.pump();
+    expect(find.text('Stick Studio'), findsOneWidget);
+    expect(find.text("Make today's batch"), findsOneWidget);
+    await tester.tap(find.text('Studio').last);
+    await tester.pump();
+    expect(find.text('Batch studio'), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget);
+    await tester.tap(find.text('Earnings').last);
+    await tester.pump();
+    expect(find.text('Earnings estimate'), findsOneWidget);
+    expect(find.textContaining('estimate'), findsWidgets);
+  });
 }
+
+void _noop() {}
