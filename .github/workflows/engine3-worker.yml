@@ -29,6 +29,8 @@ jobs:
   worker:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # Reads WORKER_TOKEN, CEREBRAS_API_KEY and GROQ_API_KEY from this environment.
+    environment: feature/syncral-google-device-auth
     env:
       SYNCRAL_API_URL: https://syncral-auth-test-80yj.onrender.com
       WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
@@ -37,12 +39,8 @@ jobs:
       ENGINE3_HANDLE: ${{ secrets.ENGINE3_HANDLE }}
       ENGINE3_BATCH_ID: ${{ inputs.batch_id }}
       STICK_VOICE_DIR: /tmp/voices
-      # The worker uploads finished mp4s to the same object storage as clips.
-      AWS_ENDPOINT_URL_S3: ${{ secrets.AWS_ENDPOINT_URL_S3 }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-      AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET || 'yapspawn-media' }}
-      AWS_REGION: ${{ secrets.AWS_REGION || 'us-east-2' }}
+      # Finished mp4s go here and are uploaded as one small artifact per run.
+      ENGINE3_ARTIFACT_DIR: ${{ github.workspace }}/engine3-artifacts
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -69,3 +67,11 @@ jobs:
         env:
           LOG_LEVEL: INFO
         run: python -m app.worker --engine3
+      - name: Upload finished Engine 3 videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine3-videos
+          path: ${{ github.workspace }}/engine3-artifacts
+          if-no-files-found: ignore
+          retention-days: 90
