@@ -63,4 +63,4 @@ jobs:
         with:
           name: anime-spike-out
           path: spike/anime/out
-          if-no-files-found: warning
+          if-no-files-found: warn
