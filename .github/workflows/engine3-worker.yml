@@ -29,11 +29,12 @@ jobs:
   worker:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    # Reads WORKER_TOKEN, CEREBRAS_API_KEY and GROQ_API_KEY from this environment.
+    # Reads WORKER_TOKEN, GEMINI_API_KEY, CEREBRAS_API_KEY and GROQ_API_KEY from this environment.
     environment: feature/syncral-google-device-auth
     env:
       SYNCRAL_API_URL: https://syncral-auth-test-80yj.onrender.com
       WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       ENGINE3_HANDLE: ${{ secrets.ENGINE3_HANDLE }}
@@ -50,15 +51,22 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-media.txt
-      - name: Install FFmpeg and fonts
+      - name: Install FFmpeg, fonts and espeak-ng (Kokoro needs espeak-ng)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core espeak-ng
       - name: Install worker dependencies
         run: |
           python -m pip install --upgrade pip
+          # CPU-only PyTorch keeps the Kokoro install light on the runner.
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
           python -m pip install -r backend/requirements-media.txt
-      - name: Download Piper voice (en_US-ryan-high)
+      - name: Warm up Kokoro voice (falls back to Piper if this fails)
+        working-directory: backend
+        continue-on-error: true
+        run: |
+          python -c "import sys; from app.engine3 import voice; sys.exit(0 if voice.warmup() else 1)"
+      - name: Download fallback Piper voice (en_US-ryan-high)
         working-directory: backend
         run: |
           python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
