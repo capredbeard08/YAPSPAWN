@@ -624,7 +624,7 @@ def test_engine3_workflow_uses_environment_and_no_aws_env():
     assert "espeak-ng" in text and "chatterbox" in text.lower()
     assert "torch==2.6.0" in text and "download.pytorch.org/whl/cpu" in text
     requirements = (root / "backend" / "requirements-media.txt").read_text()
-    assert "chatterbox-tts==0.1.7" in requirements
+    assert "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@" in requirements
     assert "kokoro" in requirements and "soundfile" in requirements and "piper-tts" in requirements
     dockerfile = (root / "backend" / "Dockerfile").read_text()
     assert "requirements-media.txt" in dockerfile and "torch==2.6.0" in dockerfile

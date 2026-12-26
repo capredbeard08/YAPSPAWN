@@ -9,4 +9,4 @@ soundfile>=0.12,<1
 # Chatterbox TTS (MIT): Nano 110M is the default CPU voice; Turbo 350M optional.
 # It needs torch==2.6.0 and torchaudio==2.6.0. Install the CPU wheels first:
 #   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchaudio==2.6.0
-chatterbox-tts==0.1.7
+chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@cc812d31d4a9b05452a1b906b086f5417a4cbd4a
