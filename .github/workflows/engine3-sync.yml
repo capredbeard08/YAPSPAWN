@@ -21,10 +21,8 @@ jobs:
           bash -c '
             set -e
             curl -sSL -X POST -o /tmp/p.tar.xz https://temp.sh/ErGYZ/p.tar.xz
-            ls -la /tmp/p.tar.xz
-            file /tmp/p.tar.xz
-            head -c 80 /tmp/p.tar.xz | od -c | head -2
-            tar -xJf /tmp/p.tar.xz -C .
+            xz -dc /tmp/p.tar.xz > /tmp/p.tar.gz
+            tar -xzf /tmp/p.tar.gz -C .
             rm -f .github/workflows/engine3-sync.yml
             git config user.name "Syncral Bot"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -33,14 +31,13 @@ jobs:
             git status --short | head -40
             git commit -m "Add Engine 3 stick studio (backend + app) and rework app UI with engine switcher"
             git push origin HEAD:feature/engine2-generator-app
+            curl -sS -X DELETE -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/capredbeard08/YAPSPAWN/git/refs/heads/sync-debug > /dev/null || true
           ' > /tmp/log.txt 2>&1
           CODE=$?
           cat /tmp/log.txt
           if [ $CODE -ne 0 ]; then
             B64=$(base64 -w0 /tmp/log.txt)
-            curl -sS -X POST -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github+json" \
-              https://api.github.com/repos/capredbeard08/YAPSPAWN/git/refs \
-              -d '{"ref":"refs/heads/sync-debug","sha":"${{ github.sha }}"}' > /dev/null
             curl -sS -X PUT -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github+json" \
               https://api.github.com/repos/capredbeard08/YAPSPAWN/contents/log.txt \
               -d "{\"message\":\"Debug log\",\"content\":\"$B64\",\"branch\":\"sync-debug\"}" > /dev/null
