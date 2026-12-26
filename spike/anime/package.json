@@ -1,0 +1,25 @@
+{
+  "name": "anime-spike",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Feasibility spike: animeStudio custom stick-figure rig on a portrait canvas, rendered with toon video (resvg + ffmpeg) and Remotion.",
+  "type": "module",
+  "scripts": {
+    "validate": "anime-studio validate stick.scene.json",
+    "toon:video": "anime-studio video stick.scene.json -o out/toon.mp4 --fonts fonts --workers 2 --crf 18",
+    "toon:frame": "anime-studio render stick.scene.json --time 1.2 --fonts fonts -o out/frame.png",
+    "remotion:ensure": "remotion browser ensure",
+    "remotion:still": "remotion still remotion/index.tsx StickPullup out/remotion_frame.png --frame=36",
+    "remotion:render": "remotion render remotion/index.tsx StickPullup out/remotion.mp4 --codec=h264 --crf=18"
+  },
+  "dependencies": {
+    "@anime-studio/cli": "^0.7.0",
+    "@anime-studio/core": "^0.7.0",
+    "@anime-studio/remotion": "^0.7.0",
+    "@anime-studio/rigid": "^0.7.0",
+    "@remotion/cli": "^4.0.551",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.551"
+  }
+}

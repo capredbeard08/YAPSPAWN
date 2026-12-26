@@ -1,0 +1,92 @@
+{
+  "format": "toon-scene",
+  "version": 1,
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "duration": 10,
+  "background": "#000000",
+  "characters": { "stick": "stick.toon.json" },
+  "camera": { "x": 540, "y": 960, "zoom": 1, "rotation": 0 },
+  "layers": [
+    {
+      "id": "bg",
+      "z": -100,
+      "art": "<rect x='-200' y='-200' width='1480' height='2320' fill='#000000'/><circle cx='540' cy='760' r='520' fill='#1a1408' opacity='0.55'/>"
+    },
+    {
+      "id": "rack",
+      "z": -20,
+      "art": "<rect x='184' y='712' width='22' height='800' rx='8' fill='#2b2b2b'/><rect x='874' y='712' width='22' height='800' rx='8' fill='#2b2b2b'/><rect x='150' y='712' width='780' height='20' rx='10' fill='#8f8f8f'/><rect x='360' y='730' width='360' height='6' rx='3' fill='#5c5c5c'/><rect x='60' y='1500' width='960' height='10' rx='5' fill='#262626'/>"
+    },
+    {
+      "id": "title",
+      "z": 40,
+      "art": "<text x='540' y='250' text-anchor='middle' font-family='DejaVu Sans' font-weight='bold' font-size='92' fill='#F5F5F5'>PULL-UP TEST</text><text x='540' y='318' text-anchor='middle' font-family='DejaVu Sans' font-size='34' fill='#9a9a9a'>ONE RIG, THREE BEATS, TEN SECONDS</text>"
+    },
+    {
+      "id": "cap1",
+      "z": 50,
+      "opacity": 0,
+      "art": "<text x='540' y='1700' text-anchor='middle' font-family='DejaVu Sans' font-weight='bold' font-size='92' fill='#FFD640' stroke='#000000' stroke-width='10' paint-order='stroke'>MOTIVATION</text>"
+    },
+    {
+      "id": "cap2",
+      "z": 50,
+      "opacity": 0,
+      "art": "<text x='540' y='1700' text-anchor='middle' font-family='DejaVu Sans' font-weight='bold' font-size='92' fill='#FFD640' stroke='#000000' stroke-width='10' paint-order='stroke'>DISCIPLINE</text>"
+    },
+    {
+      "id": "cap3",
+      "z": 50,
+      "opacity": 0,
+      "art": "<text x='540' y='1700' text-anchor='middle' font-family='DejaVu Sans' font-weight='bold' font-size='96' fill='#FFD640' stroke='#000000' stroke-width='10' paint-order='stroke'>HELL NAH</text>"
+    }
+  ],
+  "actors": [
+    {
+      "id": "hero",
+      "character": "stick",
+      "x": 540,
+      "y": 1500,
+      "scale": 1.5,
+      "seed": "hero",
+      "filter": { "glow": { "radius": 10, "color": "#FFD640", "strength": 0.35 } }
+    }
+  ],
+  "tracks": {
+    "layers.cap1.opacity": [[0, 0], [0.35, 1], [4.2, 1], [4.45, 0]],
+    "layers.cap2.opacity": [[0, 0], [4.45, 0], [4.7, 1], [6.85, 1], [7.0, 0]],
+    "layers.cap3.opacity": [[0, 0], [7.0, 0], [7.2, 1], [9.4, 1], [9.8, 0]]
+  },
+  "script": [
+    { "at": 0, "actor": "hero", "action": "play", "clip": "idle", "loop": true, "layer": -1 },
+    { "at": 0, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -100 },
+    { "at": 0, "actor": "hero", "action": "set", "channel": "ik.handF.x", "value": 26 },
+    { "at": 0, "actor": "hero", "action": "set", "channel": "ik.handF.y", "value": -353 },
+    { "at": 0, "actor": "hero", "action": "set", "channel": "ik.handB.x", "value": 56 },
+    { "at": 0, "actor": "hero", "action": "set", "channel": "ik.handB.y", "value": -353 },
+    { "at": 0, "actor": "hero", "action": "pose", "control": "emotion", "value": "neutral" },
+
+    { "at": 0.5, "actor": "hero", "action": "pose", "control": "emotion", "value": "effort", "duration": 0.25 },
+    { "at": 0.55, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -170, "duration": 0.85, "ease": "easeInOut" },
+    { "at": 1.6, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -100, "duration": 0.8, "ease": "easeInOut" },
+    { "at": 2.55, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -170, "duration": 0.8, "ease": "easeInOut" },
+    { "at": 3.55, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -100, "duration": 0.8, "ease": "easeInOut" },
+    { "at": 4.5, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -170, "duration": 0.8, "ease": "easeInOut" },
+
+    { "at": 5.45, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": -100, "duration": 0.85, "ease": "easeInOut" },
+    { "at": 6.25, "actor": "hero", "action": "pose", "control": "emotion", "value": "tired", "duration": 0.35 },
+    { "at": 6.8, "actor": "hero", "action": "set", "channel": "bones.head.rotation", "value": 18, "duration": 0.4, "ease": "easeInOut" },
+
+    { "at": 7.0, "actor": "hero", "action": "set", "channel": "ik.handF.mix", "value": 0, "duration": 0.35, "ease": "easeIn" },
+    { "at": 7.0, "actor": "hero", "action": "set", "channel": "ik.handB.mix", "value": 0, "duration": 0.35, "ease": "easeIn" },
+    { "at": 7.05, "actor": "hero", "action": "set", "channel": "bones.root.y", "value": 0, "duration": 0.55, "ease": "easeIn" },
+    { "at": 7.6, "actor": "hero", "action": "pose", "control": "emotion", "value": "done", "duration": 0.25 },
+
+    { "at": 7.95, "actor": "hero", "action": "walkTo", "x": 1000, "duration": 1.85, "clip": "walk" }
+  ],
+  "checks": {
+    "expect": []
+  }
+}
