@@ -14,11 +14,11 @@ jobs:
           fetch-depth: 0
       - name: Apply voice changes
         run: |
-          curl -fsSL 'https://tmpfiles.org/dl/1798328153.fcab7d401304d12d/wZAUNnPMiOV5/engine3_voice.tar.gz' -o /tmp/voice.tar.gz
+          curl -fsSL 'https://tmpfiles.org/dl/1798328261.a5e366ab37cd2cf4/wBAZNMPSCmYk/engine3_voice.tar.gz' -o /tmp/voice.tar.gz
           tar -xzf /tmp/voice.tar.gz -C .
           git rm -q .github/workflows/voice-sync.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A backend tests .github spike/voice
+          git add -A backend tests spike/voice
           git commit -m 'Engine 3: Chatterbox voice and per-video artifact upload'
           git push origin HEAD:feature/engine2-generator-app
