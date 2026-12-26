@@ -2,10 +2,11 @@
 
 The web request only creates a batch row. The media worker writes the scripts
 with Gemini (Cerebras and Groq fallback), renders the videos with the ported
-engine and Kokoro voice (Piper fallback), and reports progress back here. On GitHub Actions the finished
-mp4s go into the run artifact (name engine3-videos) and this API downloads them
-from GitHub, the same way Engine 2 does. Object storage stays as a fallback for
-workers that do not run on GitHub.
+engine and the Chatterbox voice (Kokoro/Piper fallback), and reports progress
+back here. On GitHub Actions each finished mp4 is uploaded right away as its own
+artifact (engine3-video-<batch>-<slug>), and the whole run is also uploaded at
+the end as engine3-videos. This API downloads from GitHub, the same way Engine 2
+does. Object storage stays as a fallback for workers that do not run on GitHub.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from app.adapters.youtube_publish import YouTubeConfigurationError, upload_video
 from app.config import settings
 from app.db import get_session
 from app.engine2 import _load_credentials
+from app.engine3.artifacts import ARTIFACT_NAME, ARTIFACT_SCHEME, video_artifact_name
 from app.engine3.estimate import estimate
 from app.engine3.rules import DEFAULT_NICHE
 from app.models import Engine3Batch, Engine3Video
@@ -42,8 +44,6 @@ logger = logging.getLogger(__name__)
 PRIVACY = {"private", "unlisted", "public"}
 STALE_AFTER = timedelta(minutes=45)
 WRITER_KEY_ERROR = "Stick studio writer key is missing (GEMINI_API_KEY or CEREBRAS_API_KEY)"
-ARTIFACT_NAME = "engine3-videos"
-ARTIFACT_SCHEME = "github-artifact://"
 ARTIFACT_EXPIRED = "The finished video is no longer available from GitHub (worker files expire after 90 days)."
 _artifact_locks: dict[str, asyncio.Lock] = {}
 
@@ -264,14 +264,26 @@ async def _ensure_artifact_video(video: Engine3Video) -> Path:
         async with engine2._github() as client:
             listing = await client.get(f"/repos/{repo}/actions/runs/{run_id}/artifacts")
             _artifact_error(listing, "list the worker files")
-            artifact = next((a for a in listing.json().get("artifacts", []) if a.get("name") == ARTIFACT_NAME), None)
+            artifacts = listing.json().get("artifacts", [])
+            # Look for this video's own artifact first (it appears as soon as the
+            # video is rendered), then fall back to the batch artifact at run end.
+            artifact = None
+            expired = False
+            for name in (video_artifact_name(rel), ARTIFACT_NAME):
+                matches = [a for a in artifacts if a.get("name") == name]
+                live = next((a for a in matches if not a.get("expired")), None)
+                if live is not None:
+                    artifact = live
+                    break
+                if matches:
+                    expired = True
             if artifact is None:
+                if expired:
+                    raise HTTPException(404, ARTIFACT_EXPIRED)
                 run_response = await client.get(f"/repos/{repo}/actions/runs/{run_id}")
                 _artifact_error(run_response, "read the worker run")
                 if run_response.json().get("status") != "completed":
-                    raise HTTPException(409, "The videos are still being saved by the GitHub run. Try again in a minute.")
-                raise HTTPException(404, ARTIFACT_EXPIRED)
-            if artifact.get("expired"):
+                    raise HTTPException(409, "This video is still being saved by the GitHub run. Try again in a minute.")
                 raise HTTPException(404, ARTIFACT_EXPIRED)
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".zip", delete=False) as handle:

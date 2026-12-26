@@ -1,8 +1,12 @@
 -r requirements.txt
 yt-dlp[default]>=2025.1.15
 boto3>=1.35,<2
-numpy>=1.26,<3
+numpy>=1.26,<2
 pillow>=10.0,<12
 piper-tts>=1.2,<2
 kokoro>=0.9.4,<1.1
 soundfile>=0.12,<1
+# Chatterbox TTS (MIT): Nano 110M is the default CPU voice; Turbo 350M optional.
+# It needs torch==2.6.0 and torchaudio==2.6.0. Install the CPU wheels first:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchaudio==2.6.0
+chatterbox-tts==0.1.7

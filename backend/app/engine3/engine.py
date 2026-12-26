@@ -3,17 +3,22 @@
 Ported from the owner's "stick video studio" skill engine.py.
 Draws every frame in Python (Pillow), adds a voiceover and a soft pad, and encodes with ffmpeg.
 
-Voice, in this order:
-  1. Kokoro-82M (voice.voice_name(), default am_michael, CPU, 24 kHz). The real
-     audio length of every beat drives the animation timing, and the speaking
-     speed is tuned so the total stays in the 64-75 second window.
-  2. Piper fallback (STICK_VOICE env var, or en_US-ryan-high.onnx in STICK_VOICE_DIR,
-     ./voices, /opt/voices, /data/voices, /tmp/syncral-voices) when Kokoro is missing
-     or fails on any beat, so a batch never dies.
-  3. no Piper voice found -> SILENT mode: timing is estimated from word count, and a
-     voiceover script (.voiceover.txt) plus captions (.srt) are written next to the video.
+Voice, chosen by STICK_TTS (default chatterbox):
+  1. chatterbox - Chatterbox-Nano 110M on CPU, 24 kHz, with a fixed neutral
+     reference clip. Inline emotion tags ([sigh], [chuckle], [laugh]) stay in the
+     speech text and are removed from captions and subtitles.
+  2. kokoro - Kokoro-82M (voice.voice_name(), default am_michael, CPU, 24 kHz).
+  3. piper - Piper en_US-ryan-high (STICK_VOICE env var, or the .onnx voice in
+     STICK_VOICE_DIR, ./voices, /opt/voices, /data/voices, /tmp/syncral-voices).
 
-Set STICK_TTS=piper to skip Kokoro and use Piper only.
+Chatterbox and Kokoro are tried first when selected; if the model is missing or
+fails on any beat, the renderer logs it and falls back to Piper, so a batch never
+dies. Piper is also used when STICK_TTS=piper. If no Piper voice exists at all,
+SILENT mode estimates timing from word count and writes .voiceover.txt and .srt.
+
+The real audio length of every beat drives the animation timing and the .srt.
+Audio is never sped up or stretched to fit the 64-75 second window; the script
+words are changed when that is needed.
 
 Due to the numpy/Pillow imports this module is only loaded inside the media worker.
 """
@@ -205,36 +210,50 @@ def tts(textline, path, length_scale=1.2):
         return wf.getnframes() / wf.getframerate(), wf.getframerate()
 
 
-def _kokoro_beats(voice_mod, sentences, base_speed=1.0, max_tries=3):
-    """Speak all beats with Kokoro and tune the speed so the video fits 64-75 seconds.
+def _chatterbox_beats(voice_mod, sentences):
+    """Speak all beats with Chatterbox in natural order, sentence by sentence.
 
-    Returns (arrays, pauses, sample_rate, speed) or None when Kokoro fails, so the
-    caller can use the Piper fallback. Every beat speed has a small wobble and the
-    pause follows the sentence punctuation, so the pace is natural, not constant.
+    No speed change and no retries: each beat is spoken as written, then joined
+    with a natural pause (slightly longer at a beat change). Returns
+    (arrays, pauses, sample_rate) or None when Chatterbox fails, so the caller
+    can use the Piper fallback.
     """
-    fixed = voice_mod.timeline_fixed(sentences)
-    pauses = [voice_mod.pause_after(s) for s in sentences]
-    speed = base_speed
-    for attempt in range(max_tries):
-        arrays = []
-        try:
-            for i, sent in enumerate(sentences):
-                audio, sr = voice_mod.kokoro_tts(sent, speed=voice_mod.beat_speed(speed, i))
-                arrays.append(audio)
-        except Exception as exc:
-            logger.warning("Kokoro voice failed (%s: %s); falling back to Piper", type(exc).__name__, exc)
-            return None
-        voice_seconds = sum(len(a) / sr for a in arrays)
-        total = fixed + voice_seconds
-        if voice_mod.in_window(total) or attempt == max_tries - 1:
-            logger.info("Kokoro voice: %.1fs total at speed %.2f", total, speed)
-            return arrays, pauses, sr, speed
-        next_try = voice_mod.next_speed(speed, voice_seconds, fixed)
-        if abs(next_try - speed) < 0.01:
-            logger.info("Kokoro voice: %.1fs total at speed %.2f (speed limit reached)", total, speed)
-            return arrays, pauses, sr, speed
-        speed = next_try
-    return None
+    pauses = [voice_mod.pause_after(s, beat_change=True) for s in sentences]
+    arrays = []
+    try:
+        for sent in sentences:
+            audio, sr = voice_mod.chatterbox_tts(sent)
+            arrays.append(audio)
+    except Exception as exc:
+        logger.warning("Chatterbox voice failed (%s: %s); falling back to Piper", type(exc).__name__, exc)
+        return None
+    total = voice_mod.total_seconds([len(a) / sr for a in arrays], sentences)
+    logger.info(
+        "Chatterbox voice: model=%s exaggeration=%.2f total=%.1fs (%s)",
+        voice_mod.chatterbox_model(), voice_mod.chatterbox_exaggeration(), total,
+        "in 64-75s window" if voice_mod.in_window(total) else "OUTSIDE 64-75s window; change script words, not audio speed",
+    )
+    return arrays, pauses, sr
+
+
+def _kokoro_beats(voice_mod, sentences):
+    """Speak all beats with Kokoro at its natural pace, sentence by sentence.
+
+    Returns (arrays, pauses, sample_rate) or None when Kokoro fails, so the
+    caller can use the Piper fallback. No speed change is applied.
+    """
+    pauses = [voice_mod.pause_after(s, beat_change=True) for s in sentences]
+    arrays = []
+    try:
+        for sent in sentences:
+            audio, sr = voice_mod.kokoro_tts(sent)
+            arrays.append(audio)
+    except Exception as exc:
+        logger.warning("Kokoro voice failed (%s: %s); falling back to Piper", type(exc).__name__, exc)
+        return None
+    total = voice_mod.total_seconds([len(a) / sr for a in arrays], sentences)
+    logger.info("Kokoro voice: total=%.1fs", total)
+    return arrays, pauses, sr
 
 def pad_music(dur, sr, seed=0):
     """Very quiet ambient chord pad. seed shifts the chord loop so videos don't all sound identical."""
@@ -254,6 +273,26 @@ def pad_music(dur, sr, seed=0):
     out /= np.max(np.abs(out)) + 1e-9
     return out * 0.045
 
+def _caption_chunks(beats):
+    """Split beats into caption chunks (max 4 words). Inline emotion tags stay in
+    the speech but are stripped from captions and subtitles. Chunk times still
+    span the full real audio length of the beat."""
+    from .voice import strip_tags
+    chunks = []
+    for (st, du, sent, fn) in beats:
+        plain = strip_tags(sent)
+        groups, g = [], []
+        for wd in plain.split():
+            g.append(wd)
+            if len(g) >= 4 or wd.endswith((",", ".", "?", "!")): groups.append(g); g = []
+        if g: groups.append(g)
+        nchar = sum(len(" ".join(x)) for x in groups) or 1; tt = st
+        for x in groups:
+            gd = du * len(" ".join(x)) / nchar
+            chunks.append((tt, tt + gd, " ".join(x))); tt += gd
+    return chunks
+
+
 def _srt_time(x):
     h = int(x // 3600); m = int(x % 3600 // 60); s = x % 60
     return f"{h:02d}:{m:02d}:{int(s):02d},{int(round((s - int(s)) * 1000)):03d}"
@@ -265,16 +304,20 @@ def render(sc, out, seed=0, keep_work=False):
     work = out + ".work"; os.makedirs(work, exist_ok=True)
     sentences = [str(sent) for sent, _fn in sc.BEATS]
     arrays = None; pauses = None; sr = SR; lead = 0.6; silent = False
-    # 1) Kokoro voice (natural, CPU, 24 kHz). It tunes speed to fit 64-75 seconds.
-    if os.environ.get("STICK_TTS", "").strip().lower() != "piper":
+    # 1) Selected neural voice: chatterbox (default) or kokoro. No speed change.
+    provider = os.environ.get("STICK_TTS", "").strip().lower()
+    if provider not in ("piper", "kokoro", "chatterbox"):
+        provider = "chatterbox"
+    voice_mod = None
+    if provider in ("chatterbox", "kokoro"):
         try:
             from . import voice as voice_mod
         except Exception:
             voice_mod = None
         if voice_mod is not None:
-            fitted = _kokoro_beats(voice_mod, sentences)
+            fitted = _chatterbox_beats(voice_mod, sentences) if provider == "chatterbox" else _kokoro_beats(voice_mod, sentences)
             if fitted is not None:
-                arrays, pauses, sr, _speed = fitted
+                arrays, pauses, sr = fitted
                 lead = voice_mod.LEAD_IN
     # 2) Piper fallback (or SILENT when no Piper voice exists).
     if arrays is None:
@@ -289,7 +332,9 @@ def render(sc, out, seed=0, keep_work=False):
                 p = f"{work}/s{i}.wav"; _dur, sr = tts(sent, p)
                 with wave.open(p) as wf:
                     a = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768
-                arrays.append(a); pauses.append(GAP)
+                arrays.append(a)
+                pauses.append(voice_mod.pause_after(sent) if voice_mod is not None else GAP)
+            logger.warning("Used Piper fallback voice for %d beats", len(sentences))
     beats = []; pcm = [np.zeros(int(lead * sr), dtype=np.float32)]; cur = lead
     for i, ((sent, fn), a) in enumerate(zip(sc.BEATS, arrays)):
         dur = len(a) / sr
@@ -305,18 +350,7 @@ def render(sc, out, seed=0, keep_work=False):
     with wave.open(f"{work}/mix.wav", "wb") as wf:
         wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr); wf.writeframes((mix * 32767).astype(np.int16).tobytes())
 
-    # caption chunks (max 4 words, break on punctuation)
-    chunks = []
-    for (st, du, sent, fn) in beats:
-        groups, g = [], []
-        for wd in sent.split():
-            g.append(wd)
-            if len(g) >= 4 or wd.endswith((",", ".", "?", "!")): groups.append(g); g = []
-        if g: groups.append(g)
-        nchar = sum(len(" ".join(x)) for x in groups); tt = st
-        for x in groups:
-            gd = du * len(" ".join(x)) / nchar
-            chunks.append((tt, tt + gd, " ".join(x))); tt += gd
+    chunks = _caption_chunks(beats)
 
     base = os.path.splitext(out)[0]
     with open(base + ".srt", "w") as f:

@@ -1,7 +1,8 @@
 """Render one validated Engine 3 script to an mp4 with the ported renderer.
 
-Runs inside the media worker (needs ffmpeg, numpy and Pillow). Voice: Kokoro-82M
-when installed, with a Piper fallback (ensure_voice below prepares the fallback).
+Runs inside the media worker (needs ffmpeg, numpy and Pillow). Voice: Chatterbox
+when selected and installed (default), Kokoro optional, with a Piper fallback
+(ensure_voice below prepares the fallback).
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from . import scenes
 def render_video(video: dict, out_path: str, seed: int = 0, handle: str = "") -> float:
     """Render a batch-format video dict to out_path. Returns the duration in seconds."""
     from . import engine  # lazy: numpy/Pillow/ffmpeg only in the worker
-    # Prepare the Piper fallback voice. Kokoro is tried first by engine.render().
+    # Prepare the Piper fallback voice. Chatterbox (or Kokoro) is tried first by engine.render().
     engine.ensure_voice()
     beats = []
     for beat in video.get("BEATS") or []:

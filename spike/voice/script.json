@@ -1,0 +1,167 @@
+{
+  "slug": "the-quiet-truth-about-money",
+  "TYPE": "money truth",
+  "TITLE": [
+    "THE QUIET TRUTH",
+    "ABOUT MONEY"
+  ],
+  "SUBTITLE": "SMALL CHOICES ADD UP",
+  "CAPTION": "Which small money habit changed your life the most?",
+  "TAGS": [
+    "#money",
+    "#mindset",
+    "#psychology",
+    "#savings",
+    "#habits"
+  ],
+  "BEATS": [
+    {
+      "sentence": "You check your bank app again like it owes you an apology.",
+      "scene": "one",
+      "args": {
+        "header": "MONEY CHECK",
+        "pose": "point",
+        "prop": "phone",
+        "hcol": "YEL"
+      }
+    },
+    {
+      "sentence": "Then you [sigh] close it fast before that number can hurt you again.",
+      "scene": "one",
+      "args": {
+        "header": "THE NUMBER",
+        "pose": "down",
+        "hcol": "WHITE"
+      }
+    },
+    {
+      "sentence": "Here is the quiet truth that most people learn far too late.",
+      "scene": "big",
+      "args": {
+        "main": "THE QUIET TRUTH"
+      }
+    },
+    {
+      "sentence": "Saving money is never about what you earn this month.",
+      "scene": "vs",
+      "args": {
+        "header": "EARN VS KEEP",
+        "lname": "EARN",
+        "lval": 5000,
+        "rname": "KEEP",
+        "rval": 500
+      }
+    },
+    {
+      "sentence": "It is about what you keep when the whole long month is finally over.",
+      "scene": "jar",
+      "args": {
+        "header": "KEEP",
+        "fill": 0.2
+      }
+    },
+    {
+      "sentence": "A small habit [chuckle] beats a big plan you never start.",
+      "scene": "one",
+      "args": {
+        "header": "SMALL HABIT",
+        "pose": "hold",
+        "prop": "box",
+        "hcol": "YEL"
+      }
+    },
+    {
+      "sentence": "Start with one percent, and let it look almost silly.",
+      "scene": "count",
+      "args": {
+        "v0": 0,
+        "v1": 1,
+        "fmt": "{}%",
+        "header": "START SMALL"
+      }
+    },
+    {
+      "sentence": "One percent is small enough that you will not even feel it.",
+      "scene": "dots",
+      "args": {
+        "n": 20,
+        "header": "1 IN 10",
+        "fill_to": 2
+      }
+    },
+    {
+      "sentence": "But small money grows fast when you leave it alone for years.",
+      "scene": "bars",
+      "args": {
+        "header": "TIME GROWS IT",
+        "n": 8,
+        "growth": 1.4
+      }
+    },
+    {
+      "sentence": "Ten dollars a day becomes a quiet river of cash.",
+      "scene": "wave",
+      "args": {
+        "header": "THE RIVER",
+        "label_dip": "ONE YEAR"
+      }
+    },
+    {
+      "sentence": "The leak is never one big buy that you remember.",
+      "scene": "leaky",
+      "args": {
+        "header": "THE LEAK",
+        "leak": true
+      }
+    },
+    {
+      "sentence": "It is the snacks, the fees, and the things you forgot.",
+      "scene": "leaky",
+      "args": {
+        "header": "SMALL LEAKS",
+        "label": "FEES",
+        "leak": true
+      }
+    },
+    {
+      "sentence": "People with money say no to most of what they see.",
+      "scene": "two",
+      "args": {
+        "header": "SAY NO",
+        "ltag": "WANT",
+        "rtag": "KEEP",
+        "divider": true
+      }
+    },
+    {
+      "sentence": "They are not lucky at all. They just practised that habit first.",
+      "scene": "race",
+      "args": {
+        "header": "PRACTICE",
+        "a": 1,
+        "b": 5,
+        "a2": 9,
+        "b2": 4,
+        "winner": true
+      }
+    },
+    {
+      "sentence": "So pick one small amount and move it tonight.",
+      "scene": "one",
+      "args": {
+        "header": "TONIGHT",
+        "pose": "up",
+        "prop": "bag",
+        "hcol": "YEL"
+      }
+    },
+    {
+      "sentence": "Then [laugh] watch your future self thank you for it.",
+      "scene": "big",
+      "args": {
+        "main": "THANK YOURSELF",
+        "col": "YEL"
+      }
+    }
+  ]
+}

@@ -62,7 +62,12 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     engine3_handle: str = ""
     engine3_voice_dir: str = ""
-    # Kokoro voice for Engine 3 (am_michael, af_heart or bm_george).
+    # Engine 3 voice provider: chatterbox (default), kokoro or piper.
+    engine3_tts: str = "chatterbox"
+    engine3_tts_model: str = "nano"
+    engine3_tts_exaggeration: float = 0.7
+    engine3_tts_reference: str = ""
+    # Kokoro voice for Engine 3 when STICK_TTS=kokoro (am_michael, af_heart or bm_george).
     engine3_kokoro_voice: str = "am_michael"
     engine3_cache_dir: str = "/tmp/syncral-engine3"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

@@ -611,18 +611,163 @@ def test_engine3_workflow_uses_environment_and_no_aws_env():
     assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
     assert env["CEREBRAS_API_KEY"] == "${{ secrets.CEREBRAS_API_KEY }}"
     assert env["GROQ_API_KEY"] == "${{ secrets.GROQ_API_KEY }}"
+    assert env["STICK_TTS"] == "chatterbox" and env["STICK_TTS_MODEL"] == "nano"
     assert not any(key.startswith("AWS_") for key in env)
     assert "engine3-artifacts" in env["ENGINE3_ARTIFACT_DIR"]
     upload = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
     assert upload["with"]["name"] == "engine3-videos"
     assert "engine3-artifacts" in upload["with"]["path"]
     assert upload.get("if") == "always()"
+    setup = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/setup-python"))
+    assert setup["with"]["python-version"] == "3.11"
     text = (root / ".github" / "workflows" / "engine3-worker.yml").read_text()
-    assert "espeak-ng" in text and "kokoro" in text.lower()
+    assert "espeak-ng" in text and "chatterbox" in text.lower()
+    assert "torch==2.6.0" in text and "download.pytorch.org/whl/cpu" in text
     requirements = (root / "backend" / "requirements-media.txt").read_text()
+    assert "chatterbox-tts==0.1.7" in requirements
     assert "kokoro" in requirements and "soundfile" in requirements and "piper-tts" in requirements
+    dockerfile = (root / "backend" / "Dockerfile").read_text()
+    assert "requirements-media.txt" in dockerfile and "torch==2.6.0" in dockerfile
     render = (root / "render.yaml").read_text()
     assert "GEMINI_API_KEY" in render
+
+
+def test_engine3_video_is_served_from_per_video_artifact_before_batch_exists(monkeypatch, tmp_path):
+    payload = bytes(range(256)) * 30
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("batch-1/money-habits.mp4", payload)
+    archive_bytes = buffer.getvalue()
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        path = request.url.path
+        if request.url.host == "blob.example":
+            return httpx.Response(200, content=archive_bytes)
+        if path == "/repos/owner/repo/actions/artifacts/99/zip":
+            return httpx.Response(302, headers={"location": "https://blob.example/artifact.zip"})
+        if path == "/repos/owner/repo/actions/runs/555/artifacts":
+            return httpx.Response(200, json={"artifacts": [
+                {"id": 99, "name": "engine3-video-batch-1-money-habits", "expired": False},
+            ]})
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 200 and response.content == payload
+    assert any(r.url.path == "/repos/owner/repo/actions/artifacts/99/zip" for r in seen)
+    assert not any(r.url.path.endswith("/runs/555") for r in seen)
+
+
+def test_engine3_expired_per_video_artifact_falls_back_to_batch(monkeypatch, tmp_path):
+    payload = b"batch-video"
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+    archive = zip_with_engine3_video("batch-1", "money-habits", payload)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.host == "blob.example":
+            return httpx.Response(200, content=archive)
+        if request.url.path.endswith("/zip"):
+            return httpx.Response(302, headers={"location": "https://blob.example/artifact.zip"})
+        if request.url.path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": [
+                {"id": 99, "name": "engine3-video-batch-1-money-habits", "expired": True},
+                {"id": 42, "name": "engine3-videos", "expired": False},
+            ]})
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 200 and response.content == payload
+    assert any(r.url.path == "/repos/owner/repo/actions/artifacts/42/zip" for r in seen)
+
+
+def _fake_runtime_token():
+    import base64 as _b64
+    claims = {"scp": "Actions.Results:run-backend-1:job-backend-2"}
+    body = _b64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    return "header." + body + ".signature"
+
+
+def test_worker_uploads_per_video_artifact_right_after_render(monkeypatch, tmp_path):
+    from app import worker as worker_module
+
+    monkeypatch.setenv("ENGINE3_ARTIFACT_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "555")
+    monkeypatch.setenv("ACTIONS_RESULTS_URL", "https://results.example/")
+    monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", _fake_runtime_token())
+    source = tmp_path / "money-habits.mp4"
+    source.write_bytes(b"mp4-bytes")
+    seen = {}
+
+    def handler(request):
+        if request.url.path.endswith("/CreateArtifact"):
+            seen["create"] = json.loads(request.content)
+            assert request.headers["authorization"] == "Bearer " + _fake_runtime_token()
+            return httpx.Response(200, json={"ok": True, "signedUploadUrl": "https://blob.example/upload"})
+        if request.url.host == "blob.example":
+            seen["put"] = request
+            return httpx.Response(201)
+        if request.url.path.endswith("/FinalizeArtifact"):
+            seen["finalize"] = json.loads(request.content)
+            return httpx.Response(200, json={"ok": True, "artifactId": 7})
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    monkeypatch.setattr(worker_module, "upload_to_storage", lambda *_a: (_ for _ in ()).throw(AssertionError("no s3")))
+    worker_module._ARTIFACT_TRANSPORT = httpx.MockTransport(handler)
+    try:
+        stored = worker_module.store_engine3_video(source, "batch-1", "money-habits")
+    finally:
+        worker_module._ARTIFACT_TRANSPORT = None
+    assert stored == {"storage_key": None, "output_url": "github-artifact://555/batch-1/money-habits.mp4"}
+    assert seen["create"]["name"] == "engine3-video-batch-1-money-habits"
+    assert seen["create"]["version"] == 7 and seen["create"]["mimeType"] == "application/zip"
+    assert seen["create"]["workflowRunBackendId"] == "run-backend-1"
+    assert seen["create"]["workflowJobRunBackendId"] == "job-backend-2"
+    assert seen["put"].headers["x-ms-blob-type"] == "BlockBlob"
+    with zipfile.ZipFile(io.BytesIO(seen["put"].content)) as archive:
+        assert archive.namelist() == ["batch-1/money-habits.mp4"]
+        assert archive.read("batch-1/money-habits.mp4") == b"mp4-bytes"
+    import hashlib as _hashlib
+    assert seen["finalize"]["name"] == "engine3-video-batch-1-money-habits"
+    assert seen["finalize"]["size"] == str(len(seen["put"].content))
+    assert seen["finalize"]["hash"] == "sha256:" + _hashlib.sha256(seen["put"].content).hexdigest()
+    saved = tmp_path / "artifacts" / "batch-1" / "money-habits.mp4"
+    assert saved.exists()  # stays for the batch artifact upload at run end
+
+
+def test_worker_keeps_video_ready_when_per_video_upload_fails(monkeypatch, tmp_path):
+    from app import worker as worker_module
+
+    monkeypatch.setenv("ENGINE3_ARTIFACT_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "555")
+    monkeypatch.setenv("ACTIONS_RESULTS_URL", "https://results.example/")
+    monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", _fake_runtime_token())
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"mp4-bytes")
+    monkeypatch.setattr(worker_module, "upload_to_storage", lambda *_a: "https://s3.example/x")
+    worker_module._ARTIFACT_TRANSPORT = httpx.MockTransport(lambda request: httpx.Response(503))
+    try:
+        stored = worker_module.store_engine3_video(source, "batch-1", "clip")
+    finally:
+        worker_module._ARTIFACT_TRANSPORT = None
+    assert stored["output_url"] == "github-artifact://555/batch-1/clip.mp4"
+    assert (tmp_path / "artifacts" / "batch-1" / "clip.mp4").read_bytes() == b"mp4-bytes"
+
+
+
 
 
 def gemini_reply(text):
@@ -776,68 +921,83 @@ def test_write_script_skips_rewrite_without_gemini_key(monkeypatch):
     assert problems == [] and len(calls) == 1
 
 
-# --- Kokoro voice -------------------------------------------------------------
+# --- Voice: Chatterbox primary, Kokoro and Piper fallback ---------------------
 
-def test_voice_pauses_and_speed_fitting():
+def test_voice_provider_model_and_pauses(monkeypatch):
     from app.engine3 import voice
 
-    assert voice.pause_after("What happened?") > voice.pause_after("Wait.")
-    assert voice.pause_after("First,") < voice.pause_after("Then this happened.")
+    monkeypatch.delenv("STICK_TTS", raising=False)
+    assert voice.provider() == "chatterbox"
+    for name in ("chatterbox", "kokoro", "piper"):
+        monkeypatch.setenv("STICK_TTS", name)
+        assert voice.provider() == name
+    monkeypatch.setenv("STICK_TTS", "bogus")
+    assert voice.provider() == "chatterbox"
+    monkeypatch.delenv("STICK_TTS_MODEL", raising=False)
+    assert voice.chatterbox_model() == "nano"
+    monkeypatch.setenv("STICK_TTS_MODEL", "turbo")
+    assert voice.chatterbox_model() == "turbo"
+    monkeypatch.delenv("STICK_TTS_EXAGGERATION", raising=False)
+    assert voice.chatterbox_exaggeration() == 0.7
+    monkeypatch.setenv("STICK_TTS_EXAGGERATION", "1.1")
+    assert voice.chatterbox_exaggeration() == 1.1
+    monkeypatch.delenv("STICK_TTS_DEVICE", raising=False)
+    assert voice.chatterbox_device() == "cpu"
+    assert 0.15 <= voice.pause_after("First,") <= 0.25
+    assert 0.35 <= voice.pause_after("Then this happened.", beat_change=False) <= 0.45
+    assert voice.pause_after("Then this happened.") > voice.pause_after("Then this happened.", beat_change=False)
+    assert voice.pause_after("What happened?") > voice.pause_after("Wait,")
     assert voice.in_window(voice.total_seconds([3.4] * 16, ["Short line."] * 16))
-    assert voice.next_speed(1.0, 80.0, 10.0) > 1.0
-    assert voice.next_speed(1.0, 40.0, 10.0) < 1.0
-    assert voice.beat_speed(1.0, 0) != voice.beat_speed(1.0, 1)
-    assert voice.voice_name() == (voice.os.environ.get("STICK_KOKORO_VOICE", "").strip() or voice.DEFAULT_VOICE)
+    assert not hasattr(voice, "beat_speed") and not hasattr(voice, "next_speed")
+    assert voice.reference_path().name == "chatterbox_reference.wav"
 
 
-def test_kokoro_beats_fits_slow_voice_into_64_to_75_seconds(monkeypatch):
+def test_voice_emotion_tags_are_stripped_from_captions():
+    from app.engine3 import engine, voice
+
+    assert voice.has_tags("Wait [laugh] for it.")
+    assert voice.strip_tags("[sigh] I kept going [chuckle] anyway.") == "I kept going anyway."
+    assert not voice.has_tags("No tags here.")
+    chunks = engine._caption_chunks([(0.0, 2.0, "[sigh] I kept going [chuckle] anyway.", None)])
+    text = " ".join(c[2] for c in chunks)
+    assert "[" not in text and "sigh" not in text and "chuckle" not in text
+    assert text.replace(" ", "") == "Ikeptgoinganyway."
+    assert chunks[0][0] == 0.0 and abs(chunks[-1][1] - 2.0) < 1e-6
+
+
+def test_chatterbox_beats_natural_order_no_speed_change(monkeypatch):
     import numpy as np
     from app.engine3 import engine, voice
 
-    def fake_kokoro(text, voice_name=None, speed=1.0):
-        sr = voice.SAMPLE_RATE
-        n = int(sr * len(text.split()) / (2.6 * speed))
-        return np.zeros(n, dtype=np.float32), sr
+    calls = []
 
-    monkeypatch.setattr(voice, "kokoro_tts", fake_kokoro)
-    sentences = [f"Money habit number {i} keeps more of your cash each month." for i in range(16)]
-    result = engine._kokoro_beats(voice, sentences)
+    def fake_chatterbox(text):  # one argument only: no speed parameter is passed
+        calls.append(text)
+        sr = voice.SAMPLE_RATE
+        return np.zeros(int(sr * len(voice.strip_tags(text).split()) / 2.8), dtype=np.float32), sr
+
+    monkeypatch.setattr(voice, "chatterbox_tts", fake_chatterbox)
+    monkeypatch.setenv("STICK_TTS", "chatterbox")
+    sentences = [f"Money habit number {i} keeps more of your cash, each month." for i in range(16)]
+    result = engine._chatterbox_beats(voice, sentences)
     assert result is not None
-    arrays, pauses, sr, speed = result
+    arrays, pauses, sr = result
     assert sr == 24000
-    total = voice.total_seconds([len(a) / sr for a in arrays], sentences)
-    assert 64.0 <= total <= 75.0
-    assert speed > 1.0
+    assert calls == sentences  # natural order, tags kept for the model
+    assert pauses == [voice.pause_after(s, beat_change=True) for s in sentences]
     assert all(p > 0 for p in pauses)
-
-
-def test_kokoro_beats_speeds_up_short_voice(monkeypatch):
-    import numpy as np
-    from app.engine3 import engine, voice
-
-    def fake_kokoro(text, voice_name=None, speed=1.0):
-        sr = voice.SAMPLE_RATE
-        n = int(sr * len(text.split()) / (3.3 * speed))
-        return np.zeros(n, dtype=np.float32), sr
-
-    monkeypatch.setattr(voice, "kokoro_tts", fake_kokoro)
-    sentences = [f"Money habit number {i} keeps more of your cash each month." for i in range(16)]
-    result = engine._kokoro_beats(voice, sentences)
-    assert result is not None
-    arrays, pauses, sr, speed = result
     total = voice.total_seconds([len(a) / sr for a in arrays], sentences)
-    assert 64.0 <= total <= 75.0
-    assert speed < 1.0
+    assert total > sum(len(a) / sr for a in arrays)
 
 
-def test_kokoro_failure_returns_none_for_piper_fallback(monkeypatch):
+def test_chatterbox_failure_returns_none_for_piper_fallback(monkeypatch):
     from app.engine3 import engine, voice
 
-    def broken_kokoro(text, voice_name=None, speed=1.0):
-        raise RuntimeError("kokoro model missing")
+    def broken_chatterbox(text):
+        raise RuntimeError("chatterbox model missing")
 
-    monkeypatch.setattr(voice, "kokoro_tts", broken_kokoro)
-    assert engine._kokoro_beats(voice, ["One line.", "Two lines here."]) is None
+    monkeypatch.setattr(voice, "chatterbox_tts", broken_chatterbox)
+    assert engine._chatterbox_beats(voice, ["One line.", "Two lines here."]) is None
 
 
 # --- Colour safety ------------------------------------------------------------

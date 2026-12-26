@@ -4,14 +4,21 @@ All video work runs remotely. Vercel's local filesystem is temporary, so
 completed previews are uploaded to the configured S3-compatible object store.
 """
 import asyncio
+import base64
+import hashlib
+import io
+import json
 import logging
 import os
-import signal
 import shutil
+import signal
 import socket
 import sys
 import tempfile
+import urllib.parse
 import uuid
+import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import boto3
@@ -264,14 +271,99 @@ async def process_youtube_publish(api, task):
 
 
 
+# tests inject an httpx mock transport for artifact uploads
+_ARTIFACT_TRANSPORT: httpx.BaseTransport | None = None
+ARTIFACT_SERVICE = "github.actions.results.api.v1.ArtifactService"
+
+
+def _runtime_backend_ids(token: str) -> tuple[str, str]:
+    """Read the workflow and job backend ids from the runner's ACTIONS_RUNTIME_TOKEN JWT."""
+    payload = token.split(".")[1]
+    padded = payload + "=" * (-len(payload) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
+    for part in str(claims.get("scp") or "").split(" "):
+        if part.startswith("Actions.Results:"):
+            pieces = part.split(":")
+            if len(pieces) == 3 and pieces[1] and pieces[2]:
+                return pieces[1], pieces[2]
+    raise RuntimeError("ACTIONS_RUNTIME_TOKEN has no Actions.Results scope")
+
+
+def upload_engine3_artifact(path: Path, artifact_name: str, rel: str, retention_days: int = 90) -> bool:
+    """Upload one mp4 as its own GitHub Actions artifact, right after it is written.
+
+    Uses the runner's own ACTIONS_RESULTS_URL and ACTIONS_RUNTIME_TOKEN, so no new
+    secret is needed. Returns False when not on GitHub Actions or when the upload
+    fails; the batch artifact at the end of the run stays as the fallback.
+    """
+    results_url = os.getenv("ACTIONS_RESULTS_URL", "").strip()
+    token = os.getenv("ACTIONS_RUNTIME_TOKEN", "").strip()
+    if not results_url or not token:
+        return False
+    try:
+        run_backend_id, job_backend_id = _runtime_backend_ids(token)
+        parts = urllib.parse.urlsplit(results_url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        twirp = f"{origin}/twirp/{ARTIFACT_SERVICE}/"
+        # Zip with no compression: the mp4 is already compressed and this is fast.
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+            archive.write(path, arcname=rel)
+        payload = buffer.getvalue()
+        expires = (datetime.now(timezone.utc) + timedelta(days=retention_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        headers = {"Authorization": "Bearer " + token}
+        with httpx.Client(timeout=180.0, transport=_ARTIFACT_TRANSPORT) as client:
+            created = client.post(twirp + "CreateArtifact", headers=headers, json={
+                "workflowRunBackendId": run_backend_id,
+                "workflowJobRunBackendId": job_backend_id,
+                "name": artifact_name,
+                "version": 7,
+                "mimeType": "application/zip",
+                "expiresAt": expires,
+            })
+            created.raise_for_status()
+            body = created.json()
+            signed = body.get("signedUploadUrl") or body.get("signed_upload_url")
+            if not body.get("ok") or not signed:
+                raise RuntimeError("CreateArtifact returned no signed upload URL")
+            uploaded = client.put(signed, content=payload, headers={
+                "Content-Type": "application/zip",
+                "x-ms-blob-type": "BlockBlob",
+                "Content-Length": str(len(payload)),
+            })
+            uploaded.raise_for_status()
+            digest = hashlib.sha256(payload).hexdigest()
+            finalized = client.post(twirp + "FinalizeArtifact", headers=headers, json={
+                "workflowRunBackendId": run_backend_id,
+                "workflowJobRunBackendId": job_backend_id,
+                "name": artifact_name,
+                "size": str(len(payload)),
+                "hash": "sha256:" + digest,
+            })
+            finalized.raise_for_status()
+            if not finalized.json().get("ok"):
+                raise RuntimeError("FinalizeArtifact did not confirm the upload")
+        logger.info("Uploaded per-video artifact %s (%d bytes, %s)", artifact_name, len(payload), rel)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "Per-video artifact upload failed for %s (%s: %s); the batch artifact stays as fallback",
+            artifact_name, type(exc).__name__, exc,
+        )
+        return False
+
+
 def store_engine3_video(path: Path, batch_id: str, slug: str) -> dict:
     """Keep one finished Engine 3 mp4 so the API can serve it.
 
-    On GitHub Actions the runner keeps the mp4 in ENGINE3_ARTIFACT_DIR and the
-    workflow uploads that folder as one artifact per run. The API then fetches
-    the mp4 from the artifact with output_url set to github-artifact://<run>/<file>.
+    On GitHub Actions the mp4 goes into ENGINE3_ARTIFACT_DIR (uploaded as the
+    batch artifact at the end) and is also uploaded right now as its own small
+    artifact, so Play and Share work as soon as this video is ready. The API
+    fetches with output_url set to github-artifact://<run>/<file>.
     Without those variables (a local worker) it falls back to object storage.
     """
+    from app.engine3.artifacts import video_artifact_name
+
     artifact_dir = os.getenv("ENGINE3_ARTIFACT_DIR", "").strip()
     run_id = os.getenv("GITHUB_RUN_ID", "").strip()
     if artifact_dir and run_id:
@@ -279,6 +371,7 @@ def store_engine3_video(path: Path, batch_id: str, slug: str) -> dict:
         dest = Path(artifact_dir) / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(path), str(dest))
+        upload_engine3_artifact(dest, video_artifact_name(rel), rel)
         return {"storage_key": None, "output_url": f"github-artifact://{run_id}/{rel}"}
     key = f"engine3/{batch_id}/{slug}.mp4"
     url = upload_to_storage(path, key)
@@ -432,6 +525,12 @@ async def run():
         raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
     if settings.engine3_voice_dir and not os.environ.get("STICK_VOICE_DIR"):
         os.environ["STICK_VOICE_DIR"] = settings.engine3_voice_dir
+    if settings.engine3_tts and not os.environ.get("STICK_TTS"):
+        os.environ["STICK_TTS"] = settings.engine3_tts
+    if settings.engine3_tts_model and not os.environ.get("STICK_TTS_MODEL"):
+        os.environ["STICK_TTS_MODEL"] = settings.engine3_tts_model
+    if settings.engine3_tts_reference and not os.environ.get("STICK_TTS_REFERENCE"):
+        os.environ["STICK_TTS_REFERENCE"] = settings.engine3_tts_reference
     if settings.engine3_kokoro_voice and not os.environ.get("STICK_KOKORO_VOICE"):
         os.environ["STICK_KOKORO_VOICE"] = settings.engine3_kokoro_voice
 
@@ -557,6 +656,12 @@ async def run_engine3_once() -> int:
         raise RuntimeError("WORKER_TOKEN must be configured for the remote worker")
     if settings.engine3_voice_dir and not os.environ.get("STICK_VOICE_DIR"):
         os.environ["STICK_VOICE_DIR"] = settings.engine3_voice_dir
+    if settings.engine3_tts and not os.environ.get("STICK_TTS"):
+        os.environ["STICK_TTS"] = settings.engine3_tts
+    if settings.engine3_tts_model and not os.environ.get("STICK_TTS_MODEL"):
+        os.environ["STICK_TTS_MODEL"] = settings.engine3_tts_model
+    if settings.engine3_tts_reference and not os.environ.get("STICK_TTS_REFERENCE"):
+        os.environ["STICK_TTS_REFERENCE"] = settings.engine3_tts_reference
     if settings.engine3_kokoro_voice and not os.environ.get("STICK_KOKORO_VOICE"):
         os.environ["STICK_KOKORO_VOICE"] = settings.engine3_kokoro_voice
     headers = {"X-Worker-Token": settings.worker_token}
