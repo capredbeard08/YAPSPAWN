@@ -6,6 +6,8 @@ is actually built inside the media worker.
 """
 from __future__ import annotations
 
+from .colors import color_rgb, normalize_color
+
 POSES = ["stand", "up", "point", "hold", "shrug", "down", "both"]
 PROPS = ["cup", "phone", "phonecheck", "house", "bag", "jar", "box"]
 COLORS = ["WHITE", "GREY", "YEL"]
@@ -116,10 +118,9 @@ def _coerce(kind: str, value: object) -> object:
         text = str(value or "").strip().lower()
         return text if text in PROPS else None
     if kind == "color":
-        text = str(value or "").strip().upper()
-        if text in {"YELLOW", "YEL"}:
-            return "YEL"
-        return text if text in COLORS else None
+        # Only valid hex codes, full PIL colour names or known aliases. Short or
+        # unknown names are dropped here so Pillow never sees a broken colour.
+        return normalize_color(value)
     if kind == "short":
         if value is None:
             return None
@@ -196,14 +197,18 @@ def build_scene(name: str, raw_args: object):
     if resolved is None:
         resolved = "one"
         raw_args = {"header": "LISTEN", "pose": "point", "hcol": "YEL"}
-    args = clean_args(resolved, raw_args)
-    palette = {"WHITE": kit.WHITE, "GREY": kit.GREY, "YEL": kit.YEL}
-    for color_key in ("col", "hcol", "rcol"):
-        if color_key in args:
-            args[color_key] = palette.get(str(args[color_key]).upper(), kit.WHITE)
+    def prepared(values: dict) -> dict:
+        out = dict(values)
+        for color_key in ("col", "hcol", "rcol"):
+            if color_key in out:
+                out[color_key] = color_rgb(out[color_key], kit.WHITE)
+        return out
+
+    args = prepared(clean_args(resolved, raw_args))
     builder = getattr(kit, resolved)
     try:
         return builder(**args)
     except Exception:
         fallback_name, fallback_args = FALLBACK_SCENES[0]
-        return getattr(kit, fallback_name)(**fallback_args)
+        # Map the fallback colours too: never pass a name string to Pillow.
+        return getattr(kit, fallback_name)(**prepared(fallback_args))

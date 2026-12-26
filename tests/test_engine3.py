@@ -838,3 +838,214 @@ def test_kokoro_failure_returns_none_for_piper_fallback(monkeypatch):
 
     monkeypatch.setattr(voice, "kokoro_tts", broken_kokoro)
     assert engine._kokoro_beats(voice, ["One line.", "Two lines here."]) is None
+
+
+# --- Colour safety ------------------------------------------------------------
+
+def test_scene_colours_normalise_and_short_unknown_names_are_dropped():
+    from app.engine3 import colors
+
+    assert colors.color_rgb("yel") == colors.color_rgb("#FFD640") == (255, 214, 64)
+    assert colors.color_rgb("YELLOW") == (255, 214, 64)
+    assert colors.color_rgb("white") == (245, 245, 245)
+    assert colors.color_rgb("orange") == (255, 165, 0)
+    assert colors.color_rgb("ye") == (245, 245, 245)
+    assert clean_args("one", {"hcol": "yel"})["hcol"] == "YEL"
+    assert clean_args("one", {"hcol": "#fd0"})["hcol"] == "#FFDD00"
+    assert clean_args("one", {"hcol": "blue"})["hcol"] == "BLUE"
+    assert "hcol" not in clean_args("one", {"hcol": "ye"})
+
+
+def test_script_with_colour_names_draws_a_frame():
+    from PIL import Image, ImageDraw
+    from app.engine3 import scenes
+
+    video, _notes = repair_video(make_video(BEATS=[
+        {"sentence": "One.", "scene": "one", "args": {"header": "X", "hcol": "yel", "pose": "point"}},
+        {"sentence": "Two.", "scene": "big", "args": {"main": "HI", "col": "yellow"}},
+        {"sentence": "Three.", "scene": "count", "args": {"header": "N", "v0": 0, "v1": 10, "col": "#ffd640"}},
+        {"sentence": "Four.", "scene": "two", "args": {"header": "Y", "hcol": "white", "rtag": "A"}},
+        {"sentence": "Five.", "scene": "vs", "args": {"header": "V", "lname": "A", "lval": 1,
+                                                    "rname": "B", "rval": 2, "rcol": "orange"}},
+        {"sentence": "Six.", "scene": "count", "args": {}},
+        {"sentence": "Seven.", "scene": "big", "args": {"main": "X", "col": "notacolour"}},
+        {"sentence": "Eight.", "scene": "one", "args": {"header": "Z", "hcol": "#abc"}},
+    ]))
+    img = Image.new("RGB", (1080, 1920), (0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for beat in video["BEATS"]:
+        fn = scenes.build_scene(beat["scene"], beat["args"])
+        for t in (0.2, 0.9, 1.6):
+            fn(d, t, 3.0)
+    assert img.getbbox() is not None  # at least one frame was drawn without a colour error
+
+
+# --- Writer robustness --------------------------------------------------------
+
+def _no_sleep(_seconds):
+    async def _inner(_s):
+        return None
+    return _inner(_seconds)
+
+
+def gemini_empty_reply(finish="MAX_TOKENS"):
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": []}, "finishReason": finish}]})
+
+
+def test_gemini_empty_response_raises_clear_error_with_finish_reason(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    writer._TRANSPORT = httpx.MockTransport(lambda request: gemini_empty_reply("SAFETY"))
+
+    async def no_sleep(_seconds):
+        return None
+
+    with pytest.raises(writer.WriterError) as caught:
+        asyncio.run(writer._gemini_post([{"role": "user", "content": "hi"}], no_sleep))
+    msg = str(caught.value)
+    assert "empty script" in msg and "SAFETY" in msg
+
+
+def test_gemini_no_candidates_mentions_block_reason(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    writer._TRANSPORT = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}})
+    )
+
+    async def no_sleep(_seconds):
+        return None
+
+    with pytest.raises(writer.WriterError) as caught:
+        asyncio.run(writer._gemini_post([{"role": "user", "content": "hi"}], no_sleep))
+    msg = str(caught.value)
+    assert "no script" in msg and "PROHIBITED_CONTENT" in msg
+
+
+def test_gemini_empty_falls_back_and_cerebras_repairs_bad_json(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    script = make_video()
+    calls = []
+
+    def handler(request):
+        url = str(request.url)
+        calls.append(url)
+        if "generativelanguage" in url:
+            return gemini_empty_reply("OTHER")
+        if len([c for c in calls if "cerebras" in c]) == 1:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "not json at all"}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(script)}}]})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    data, used = asyncio.run(writer.complete_json([{"role": "user", "content": "write JSON"}], sleep=no_sleep))
+    assert used == "Cerebras"
+    assert data["TITLE"] == script["TITLE"]
+    assert len([c for c in calls if "generativelanguage" in c]) == 1
+    assert len([c for c in calls if "cerebras" in c]) == 2  # draft + one repair retry
+
+
+def test_malformed_json_gets_one_repair_retry_on_same_writer(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    script = make_video()
+    replies = ["```json\n{\"TITLE\": [\"BROKEN\"], \"BEATS\": [{\"sentence\": \"Hi.\"", json.dumps(script)]
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return gemini_reply(replies[len(calls) - 1])
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    data, used = asyncio.run(writer.complete_json([{"role": "user", "content": "write JSON"}], sleep=no_sleep))
+    assert used == "Gemini" and data["TITLE"] == script["TITLE"]
+    assert len(calls) == 2
+    repair_text = json.loads(calls[1].content)["contents"][0]["parts"][0]["text"]
+    assert "not a valid script JSON object" in repair_text
+
+
+def test_fallback_chain_tries_each_writer_once_when_earlier_ones_fail(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "groq_api_key", "test-groq")
+    script = make_video()
+    calls = []
+
+    def handler(request):
+        url = str(request.url)
+        calls.append(url)
+        if "generativelanguage" in url:
+            return gemini_empty_reply("OTHER")
+        if "cerebras" in url:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "still not json"}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(script)}}]})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    data, used = asyncio.run(writer.complete_json([{"role": "user", "content": "write JSON"}], sleep=no_sleep))
+    assert used == "Groq" and data["TITLE"] == script["TITLE"]
+    assert len([c for c in calls if "generativelanguage" in c]) == 1  # Gemini tried once
+    assert len([c for c in calls if "cerebras" in c]) == 2  # draft + one repair retry
+    assert len([c for c in calls if "groq" in c]) == 1  # Groq succeeds without repair
+
+
+def test_groq_failed_generation_retries_without_json_mode(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "groq_api_key", "test-groq")
+    sent = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        if "response_format" in body:
+            return httpx.Response(400, json={"error": {"message": "Failed to validate JSON. Please adjust your prompt. See 'failed_generation'"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{\"ok\": true}"}}]})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    content = asyncio.run(writer.complete([{"role": "user", "content": "write JSON"}], sleep=no_sleep))
+    assert content == "{\"ok\": true}"
+    assert len(sent) == 2
+    assert "response_format" in sent[0] and "response_format" not in sent[1]
+
+
+def test_write_script_survives_empty_gemini_and_uses_fallback(monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "test-gemini")
+    monkeypatch.setattr(settings, "cerebras_api_key", "test-cerebras")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    script = make_video()
+    calls = []
+
+    def handler(request):
+        url = str(request.url)
+        calls.append(url)
+        if "generativelanguage" in url:
+            return gemini_empty_reply("OTHER")
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(script)}}]})
+
+    writer._TRANSPORT = httpx.MockTransport(handler)
+
+    async def no_sleep(_seconds):
+        return None
+
+    video, problems = asyncio.run(writer.write_script("money", "money truth", 1, 1, [], [], sleep=no_sleep))
+    assert problems == []
+    assert video["TITLE"] == script["TITLE"]
+    assert len([c for c in calls if "cerebras" in c]) == 1
+    assert len([c for c in calls if "generativelanguage" in c]) == 2  # draft + rewrite attempt
+

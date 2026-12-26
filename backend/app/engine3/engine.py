@@ -22,6 +22,7 @@ import numpy as np
 
 logger = logging.getLogger("syncral.engine3")
 from PIL import Image, ImageDraw, ImageFont
+from .colors import color_rgb
 
 W, H, FPS = 1080, 1920, 30
 WHITE = (245, 245, 245); GREY = (150, 150, 150); YEL = (255, 214, 64)
@@ -114,6 +115,7 @@ def ease(x): x = clamp(x); return 1 - (1 - x) ** 3
 def line(d, t, x1, y1, x2, y2, t0, dur=0.4, w=6, col=WHITE):
     k = ease((t - t0) / dur)
     if k <= 0: return
+    col = color_rgb(col, WHITE)
     d.line([(x1, y1), (x1 + (x2 - x1) * k, y1 + (y2 - y1) * k)], fill=col, width=w)
     if w >= 5:
         r = w / 2
@@ -124,10 +126,14 @@ def line(d, t, x1, y1, x2, y2, t0, dur=0.4, w=6, col=WHITE):
 def circle(d, t, cx, cy, r, t0, dur=0.4, w=6, col=WHITE, fill=None):
     k = ease((t - t0) / dur)
     if k <= 0: return
+    col = color_rgb(col, WHITE)
+    if fill is not None:
+        fill = color_rgb(fill, WHITE)
     if fill is not None and k >= 1: d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
     d.arc([cx - r, cy - r, cx + r, cy + r], -90, -90 + 360 * k, fill=col, width=w)
 
 def rect(d, t, x1, y1, x2, y2, t0, dur=0.6, w=6, col=WHITE):
+    col = color_rgb(col, WHITE)
     pts = [(x1, y1), (x2, y1), (x2, y2), (x1, y2), (x1, y1)]
     seg = dur / 4
     for i in range(4):
@@ -137,16 +143,19 @@ def text(d, t, x, y, s, size, t0, col=WHITE, f=None, anchor="mm", pop=True):
     f = f or FBOLD
     k = clamp((t - t0) / 0.25)
     if k <= 0: return
+    col = color_rgb(col, WHITE)
     sz = int(size * (0.7 + 0.3 * ease(k))) if pop else size
     d.text((x, y), s, font=font(f, max(8, sz)), fill=col, anchor=anchor)
 
 def counter(d, t, x, y, v0, v1, t0, dur, size, fmt="${:,.0f}", col=WHITE):
     if t < t0: return
+    col = color_rgb(col, WHITE)
     v = v0 + (v1 - v0) * ease((t - t0) / dur)
     d.text((x, y), fmt.format(v), font=font(FB, size), fill=col, anchor="mm")
 
 def tag(d, t, x, y, s, t0, size=34, col=WHITE):
     if t < t0: return
+    col = color_rgb(col, WHITE)
     f = font(FBOLD, size)
     bw = d.textlength(s, font=f) + 36; bh = size + 26
     k = ease((t - t0) / 0.3)
@@ -154,6 +163,7 @@ def tag(d, t, x, y, s, t0, size=34, col=WHITE):
     if k > 0.5: d.text((x, y), s, font=f, fill=col, anchor="mm")
 
 def arrow(d, t, x1, y1, x2, y2, t0, dur=0.4, w=6, col=WHITE):
+    col = color_rgb(col, WHITE)
     line(d, t, x1, y1, x2, y2, t0, dur, w, col)
     if t >= t0 + dur:
         a = math.atan2(y2 - y1, x2 - x1)
@@ -162,6 +172,7 @@ def arrow(d, t, x1, y1, x2, y2, t0, dur=0.4, w=6, col=WHITE):
 
 def fig(d, t, x, y, t0, s=1.0, la=25, ra=25, ll=14, rl=14, walk=False, bounce=False, dur=0.8, w=7, col=WHITE):
     """Stick figure standing on (x, y). la/ra/ll/rl = degrees out from straight down. >90 raises the arm (150 = up)."""
+    col = color_rgb(col, WHITE)
     if walk and t > t0 + dur:
         sw = 22 * math.sin((t - t0) * 7)
         ll, rl = 14 + sw, 14 - sw
@@ -181,6 +192,7 @@ def fig(d, t, x, y, t0, s=1.0, la=25, ra=25, ll=14, rl=14, walk=False, bounce=Fa
     return (x + 72 * s * math.sin(math.radians(ra)), sh + 72 * s * math.cos(math.radians(ra)))
 
 def ground(d, t, t0, y=1330, x1=120, x2=960):
+    col = color_rgb(GREY, WHITE)
     line(d, t, x1, y, x2, y, t0, 0.5, 5, GREY)
 
 # ---------- audio ----------

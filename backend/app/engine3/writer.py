@@ -100,26 +100,28 @@ FORMULA_RULES = (
 )
 
 
+JSON_ONLY_RULE = "Return ONLY one valid JSON object. No markdown, no code fences, no comments, no text before or after the JSON."
+
+
 def system_prompt() -> str:
     return (
-        "You write short spoken scripts for faceless vertical stick-figure videos (white stick drawings on black, "
-        "big ALL-CAPS title, yellow captions, calm voiceover). You return ONLY one JSON object and nothing else.\n"
-        "Rules:\n"
-        "- Each video runs 64-75 seconds: exactly 15-17 beats, 175-200 words in total, one spoken sentence per beat.\n"
-        "- Structure: hook(s), set-up with stakes, turn, payoff/lesson, and the LAST beat must be "
-        "'Send this to the friend who...'.\n"
+        "You write spoken scripts for faceless vertical stick-figure videos (white stick drawings on black, "
+        "big ALL-CAPS title, yellow captions, calm voiceover). " + JSON_ONLY_RULE + "\n"
         + FORMULA_RULES +
-        "- TITLE: list of 1-2 lines, ALL CAPS, about 14 characters per line (max 18).\n"
-        "- SUBTITLE: ALL CAPS, under 35 characters.\n"
+        "Video rules:\n"
+        "- 64-75 seconds: 15-17 beats, 175-200 words total, one spoken sentence per beat.\n"
+        "- Structure: hook, set-up with stakes, one turn, payoff/lesson; the LAST beat starts 'Send this to the friend who...'.\n"
+        "- TITLE: 1-2 ALL-CAPS lines, about 14 characters per line (max 18).\n"
+        "- SUBTITLE: ALL-CAPS, under 35 characters.\n"
         "- CAPTION: one line, a question or curiosity hook.\n"
         "- TAGS: 4-6 hashtags with #, niche first.\n"
-        "- TYPE must be exactly one of: " + ", ".join(TYPES) + ".\n"
-        "- BEATS: list of 15-17 objects {\"sentence\": string, \"scene\": name, \"args\": object}.\n"
-        "- Change the scene every beat. Use at least 5 different scene types per video. Use big() at most 3 times.\n"
-        "- SCENES AVAILABLE (scene name and allowed args):\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
-        "- Headers, tags and labels must be short ALL-CAPS strings (under 20 characters).\n"
-        "- JSON shape: {\"slug\": \"short-topic-slug\", \"TYPE\": \"...\", \"TITLE\": [\"LINE ONE\", \"LINE TWO\"], "
-        "\"SUBTITLE\": \"...\", \"CAPTION\": \"...\", \"TAGS\": [\"#money\", ...], "
+        "- TYPE: exactly one of " + ", ".join(TYPES) + ".\n"
+        "- BEATS: 15-17 objects {\"sentence\": string, \"scene\": name, \"args\": object}. Change scene every beat; use at least 5 scene types; big() at most 3 times.\n"
+        "- Headers, tags and labels: short ALL-CAPS strings (under 20 characters). Colours (col, hcol, rcol): "
+        "\"YEL\", \"WHITE\", \"GREY\" or a hex code like \"#FFD640\".\n"
+        "- SCENES (name and allowed args):\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
+        "JSON shape: {\"slug\": \"short-topic-slug\", \"TYPE\": \"...\", \"TITLE\": [\"LINE ONE\", \"LINE TWO\"], "
+        "\"SUBTITLE\": \"...\", \"CAPTION\": \"...\", \"TAGS\": [\"#money\"], "
         "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"args\": {\"header\": \"SEND THIS\", \"pose\": \"point\", \"prop\": \"phone\", \"hcol\": \"YEL\"}}]}"
     )
 
@@ -127,26 +129,23 @@ def system_prompt() -> str:
 def editor_system_prompt() -> str:
     return (
         "You are a strict short-form editor. You get one JSON script for a faceless vertical stick-figure "
-        "video and you return an improved JSON object only.\n"
-        "Review the script against this checklist and fix every weak point:\n"
-        "1. Hook: the first sentence grabs attention in the first 3 seconds (under 15 words, bold claim, number, "
-        "question or pattern interrupt). Never 'Hey guys'.\n"
+        "video and return the improved JSON object. " + JSON_ONLY_RULE + "\n"
+        "Fix every weak point:\n"
+        "1. Hook: first sentence grabs attention in 3 seconds (under 15 words, bold claim, number, question). Never 'Hey guys'.\n"
         "2. Open loop: an early question or promise stays open until the payoff.\n"
-        "3. Concrete numbers and details: keep real, correct numbers and specific examples; replace vague words "
-        "with facts. Check every calculation.\n"
-        "4. One clear turn: exactly one surprise, reversal or reveal.\n"
-        "5. Payoff line: the key insight lands clearly near the end, before the last beat.\n"
-        "6. Spoken-word register: short spoken sentences, contractions, plain words. Cut filler, clichés and "
-        "generic advice. Every line must add a fact, number or picture.\n"
-        "7. Last beat must be 'Send this to the friend who...'.\n"
-        + FORMULA_RULES +
-        "Hard limits: keep 64-75 seconds, 15-17 beats, 175-200 words total, one spoken sentence per beat, at least 4 "
-        "different scene types, big() at most 3 times, and the same format (TYPE) as the draft.\n"
-        "- Keep the exact JSON shape: slug, TYPE, TITLE (1-2 ALL-CAPS lines, about 14 characters each, max 18), "
-        "SUBTITLE (ALL-CAPS, under 35 characters), CAPTION (one line), TAGS (4-6 hashtags), "
-        "BEATS ({\"sentence\", \"scene\", \"args\"}).\n"
-        "- Use only these scenes (scene name and allowed args):\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
-        "Return ONLY the improved JSON object and nothing else."
+        "3. Concrete numbers: real, correct numbers and examples. Check every calculation.\n"
+        "4. One clear turn: exactly one surprise or reveal.\n"
+        "5. Payoff line lands clearly near the end, before the last beat.\n"
+        "6. Spoken words: short sentences, contractions, plain words. Cut filler, clichés and generic advice.\n"
+        "7. Last beat starts 'Send this to the friend who...'.\n"
+        "Hard limits: keep 64-75 seconds, 15-17 beats, 175-200 words, one sentence per beat, at least 4 scene "
+        "types, big() at most 3 times, same TYPE as the draft.\n"
+        "Keep the exact JSON shape: slug, TYPE, TITLE (1-2 ALL-CAPS lines, max 18 characters), "
+        "SUBTITLE (ALL-CAPS, under 35 characters), CAPTION, TAGS (4-6 hashtags), "
+        "BEATS ({\"sentence\", \"scene\", \"args\"}). Use only these scenes:\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
+        "JSON shape example: {\"slug\": \"money-trap\", \"TYPE\": \"money truth\", \"TITLE\": [\"LINE ONE\"], "
+        "\"SUBTITLE\": \"...\", \"CAPTION\": \"...\", \"TAGS\": [\"#money\"], "
+        "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"args\": {\"header\": \"...\"}}]}"
     )
 
 
@@ -178,16 +177,71 @@ def editor_user_prompt(video: dict, video_type: str) -> str:
 
 def parse_json_object(content: str) -> dict | None:
     text = str(content or "").strip()
-    text = re.sub(r"^```(?:json)?\s*", "", text)
-    text = re.sub(r"\s*```$", "", text)
+    # Strip code fences (with or without a language tag), then take the first JSON object.
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```\s*$", "", text)
     start = text.find("{")
     if start < 0:
         return None
     try:
         data, _ = json.JSONDecoder().raw_decode(text[start:])
     except ValueError:
-        return None
+        # Sometimes a closing fence or trailing text sits inside; try again without fences.
+        cleaned = text.replace("```json", "").replace("```", "")
+        start = cleaned.find("{")
+        if start < 0:
+            return None
+        try:
+            data, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+        except ValueError:
+            return None
     return data if isinstance(data, dict) else None
+
+
+def script_schema_error(data: object) -> str:
+    """Return why `data` is not a usable script object, or '' when it looks valid."""
+    if not isinstance(data, dict):
+        return "not a JSON object"
+    beats = data.get("BEATS") if "BEATS" in data else data.get("beats")
+    if not isinstance(beats, list) or not beats:
+        return "BEATS is missing or empty"
+    for item in beats:
+        if isinstance(item, dict):
+            sentence = item.get("sentence") if "sentence" in item else item.get("text")
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            sentence = item[0]
+        else:
+            return "a beat is not an object"
+        if not isinstance(sentence, str) or not sentence.strip():
+            return "a beat has no sentence"
+    title = data.get("TITLE") if "TITLE" in data else data.get("title")
+    if not (isinstance(title, (list, tuple, str)) and title):
+        return "TITLE is missing"
+    return ""
+
+
+def parse_script(content: str) -> tuple[dict | None, str]:
+    """Parse and validate one writer reply. Returns (script, problem)."""
+    data = parse_json_object(content)
+    if data is None:
+        return None, "the reply was not valid JSON"
+    problem = script_schema_error(data)
+    if problem:
+        return None, problem
+    return data, ""
+
+
+def repair_messages(messages: list[dict], bad_content: str, problem: str) -> list[dict]:
+    """Add one short repair request so the same writer can fix its JSON."""
+    bad = str(bad_content or "")[:4000]
+    return list(messages) + [{
+        "role": "user",
+        "content": (
+            "Your last reply was not a valid script JSON object (" + problem + "). "
+            "Return ONLY the corrected, complete JSON object now. No markdown, no code fences, no extra text. "
+            "Your last reply began: " + bad
+        ),
+    }]
 
 
 async def _gemini_post(messages: list[dict], sleep) -> str:
@@ -197,17 +251,23 @@ async def _gemini_post(messages: list[dict], sleep) -> str:
         raise WriterError("The Gemini script writer key is missing (GEMINI_API_KEY).")
     system_text = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system").strip()
     user_text = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") != "system").strip()
+    model = _gemini_model()
+    generation_config: dict = {
+        "temperature": 0.85,
+        "maxOutputTokens": 16384,
+        "responseMimeType": "application/json",
+    }
+    # Gemini 3/4 models (Helium included) spend output tokens on thinking by default.
+    # LOW keeps the JSON answer short and stops empty replies from token limits.
+    if model.startswith(("gemini-helium", "gemini-4", "gemini-3")):
+        generation_config["thinkingConfig"] = {"thinkingLevel": "LOW"}
     payload: dict = {
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-        "generationConfig": {
-            "temperature": 0.85,
-            "maxOutputTokens": 8192,
-            "responseMimeType": "application/json",
-        },
+        "generationConfig": generation_config,
     }
     if system_text:
         payload["systemInstruction"] = {"parts": [{"text": system_text}]}
-    url = _gemini_base().rstrip("/") + "/models/" + _gemini_model() + ":generateContent"
+    url = _gemini_base().rstrip("/") + "/models/" + model + ":generateContent"
     retry_delays = [20, 40]
     last_error = ""
     async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0), transport=_TRANSPORT) as client:
@@ -244,33 +304,46 @@ async def _gemini_post(messages: list[dict], sleep) -> str:
             candidates = data.get("candidates") or []
             if not candidates:
                 reason = ""
+                finish = ""
                 try:
                     reason = str((data.get("promptFeedback") or {}).get("blockReason") or "")[:80]
+                    finish = str((data.get("candidates") or [{}])[0].get("finishReason") or "")[:40]
                 except Exception:
                     reason = ""
-                raise WriterError("The Gemini script writer returned no script" + (f" ({reason})." if reason else "."))
-            parts = (candidates[0].get("content") or {}).get("parts") or []
+                detail = ", ".join(x for x in (f"blockReason: {reason}" if reason else "", f"finishReason: {finish}" if finish else "") if x)
+                logger.warning("Gemini script writer returned no candidates (%s)", detail or "no detail")
+                raise WriterError("The Gemini script writer returned no script" + (f" ({detail})." if detail else "."))
+            candidate = candidates[0] if isinstance(candidates[0], dict) else {}
+            parts = (candidate.get("content") or {}).get("parts") or []
             text = "".join(
                 str(part.get("text") or "") for part in parts if isinstance(part, dict) and not part.get("thought")
             )
             if not text.strip():
-                raise WriterError("The Gemini script writer returned an empty script.")
+                finish = str(candidate.get("finishReason") or "").strip()
+                logger.warning("Gemini script writer returned an empty script (model=%s finishReason=%s)", model, finish or "unknown")
+                raise WriterError(
+                    "The Gemini script writer returned an empty script" + (f" (finishReason: {finish})." if finish else ".")
+                )
             return text
     raise WriterError("The Gemini script writer failed (" + last_error + ").")
 
 
 async def _post(base_url: str, api_key: str, model: str, messages: list[dict], sleep) -> str:
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.8,
-        "max_tokens": 4000,
-        "response_format": {"type": "json_object"},
-    }
+    """OpenAI-compatible chat call (Cerebras, Groq). Asks for JSON, with one retry
+    without JSON mode when the provider rejects JSON validation (Groq failed_generation)."""
     retry_delays = [20, 40]
     last_error = ""
+    json_mode = True
     async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0), transport=_TRANSPORT) as client:
         for attempt in range(len(retry_delays) + 1):
+            payload = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.8,
+                "max_tokens": 7000,
+            }
+            if json_mode:
+                payload["response_format"] = {"type": "json_object"}
             try:
                 response = await client.post(
                     base_url.rstrip("/") + "/chat/completions",
@@ -295,41 +368,101 @@ async def _post(base_url: str, api_key: str, model: str, messages: list[dict], s
                     detail = str(response.json().get("error", {}).get("message", ""))[:200]
                 except Exception:
                     detail = response.text[:200]
+                # Groq (and some models) reject JSON mode with "Failed to validate JSON" /
+                # failed_generation. Ask once more without JSON mode and let the parser check it.
+                if response.status_code == 400 and json_mode and (
+                    "failed to validate json" in detail.lower() or "failed_generation" in str(response.text).lower()
+                ):
+                    json_mode = False
+                    continue
                 raise WriterError(f"The script writer refused the request (HTTP {response.status_code}): {detail}")
             try:
                 data = response.json()
-                return data["choices"][0]["message"]["content"]
+                content = data["choices"][0]["message"]["content"]
             except Exception:
                 raise WriterError("The script writer returned an unreadable response.")
+            if content is None:
+                raise WriterError("The script writer returned an empty response.")
+            return str(content)
     raise WriterError("The script writer failed (" + last_error + ").")
+
+
+def _provider_calls(sleep):
+    """Writer calls in order: Gemini, then Cerebras, then Groq. Each key is used once."""
+    calls = []
+    if _gemini_key():
+        calls.append(("Gemini", lambda msgs: _gemini_post(msgs, sleep)))
+    if _cerebras_key():
+        calls.append(("Cerebras", lambda msgs: _post(CEREBRAS_BASE, _cerebras_key(), _cerebras_model(), msgs, sleep)))
+    if _groq_key():
+        calls.append(("Groq", lambda msgs: _post(_groq_base(), _groq_key(), _groq_model(), msgs, sleep)))
+    return calls
+
+
+def _error_text(name: str, exc: Exception) -> str:
+    if isinstance(exc, WriterError):
+        text = str(exc)
+    elif name == "Gemini":
+        text = f"The Gemini script writer failed ({type(exc).__name__})."
+    else:
+        text = f"{name} fallback also failed: {type(exc).__name__}."
+    if name != "Gemini":
+        return text if text.startswith(f"{name} fallback") else f"{name} fallback also failed: {text}"
+    return text
 
 
 async def complete(messages: list[dict], sleep=asyncio.sleep) -> str:
     """Call Gemini first. If the key is missing or Gemini fails, fall back to Cerebras, then Groq."""
-    gemini_key = _gemini_key()
-    cerebras_key = _cerebras_key()
-    groq_key = _groq_key()
-    if not gemini_key and not cerebras_key:
+    calls = _provider_calls(sleep)
+    if not calls:
         raise WriterConfigError(MISSING_KEY_ERROR)
     errors: list[str] = []
-    if gemini_key:
+    for name, call in calls:
         try:
-            return await _gemini_post(messages, sleep)
-        except WriterError as exc:
-            if not cerebras_key and not groq_key:
-                raise
-            logger.warning("Gemini script writer failed (%s). Using the fallback writer.", exc)
-            errors.append(str(exc))
-    if cerebras_key:
+            return await call(messages)
+        except Exception as exc:
+            if name == "Gemini" and len(calls) > 1:
+                logger.warning("Gemini script writer failed (%s). Using the fallback writer.", exc)
+            errors.append(_error_text(name, exc))
+    if not errors:
+        raise WriterConfigError(MISSING_KEY_ERROR)
+    raise WriterError(" ".join(errors))
+
+
+async def complete_json(messages: list[dict], sleep=asyncio.sleep) -> tuple[dict, str]:
+    """Ask each writer once for a script JSON object, in order (Gemini, Cerebras, Groq).
+
+    A reply that is not valid JSON or fails the script schema gets one repair retry
+    on the same writer before the chain moves to the next writer. Returns (script, writer).
+    """
+    calls = _provider_calls(sleep)
+    if not calls:
+        raise WriterConfigError(MISSING_KEY_ERROR)
+    errors: list[str] = []
+    for name, call in calls:
         try:
-            return await _post(CEREBRAS_BASE, cerebras_key, _cerebras_model(), messages, sleep)
-        except WriterError as exc:
-            errors.append("Cerebras fallback also failed: " + str(exc))
-    if groq_key:
+            content = await call(messages)
+        except Exception as exc:
+            if name == "Gemini" and len(calls) > 1:
+                logger.warning("Gemini script writer failed (%s). Using the fallback writer.", exc)
+            errors.append(_error_text(name, exc))
+            continue
+        data, problem = parse_script(content)
+        if data is not None:
+            return data, name
+        # One repair retry on the same writer before falling back.
         try:
-            return await _post(_groq_base(), groq_key, _groq_model(), messages, sleep)
-        except WriterError as exc:
-            errors.append("Groq fallback also failed: " + str(exc))
+            fixed = await call(repair_messages(messages, content, problem))
+            data, problem2 = parse_script(fixed)
+        except Exception as exc:
+            data, problem2 = None, str(exc)
+        if data is not None:
+            return data, name
+        logger.warning("%s script writer returned JSON that could not be read (%s).", name, problem2 or problem)
+        if name == "Gemini":
+            errors.append(f"The Gemini script writer returned JSON that could not be read ({problem2 or problem}).")
+        else:
+            errors.append(f"{name} fallback also failed: the reply was not valid script JSON ({problem2 or problem}).")
     if not errors:
         raise WriterConfigError(MISSING_KEY_ERROR)
     raise WriterError(" ".join(errors))
@@ -340,6 +473,25 @@ def _script_problems(video: dict, history_titles: set[str], history_hooks: set[s
     return list(dict.fromkeys(problems))
 
 
+async def _gemini_json(messages: list[dict], sleep) -> dict | None:
+    """Gemini call that must return script JSON, with one repair retry. None on failure."""
+    try:
+        content = await _gemini_post(messages, sleep)
+    except Exception as exc:
+        logger.warning("Gemini rewrite pass failed (%s); keeping the first draft.", exc)
+        return None
+    data, problem = parse_script(content)
+    if data is not None:
+        return data
+    try:
+        fixed = await _gemini_post(repair_messages(messages, content, problem), sleep)
+    except Exception as exc:
+        logger.warning("Gemini rewrite repair failed (%s); keeping the first draft.", exc)
+        return None
+    data, _problem = parse_script(fixed)
+    return data
+
+
 async def rewrite_script(video: dict, video_type: str, index: int = 1, sleep=asyncio.sleep) -> dict | None:
     """Second Gemini call: strict short-form editor pass. Returns the improved script, or None."""
     if not _gemini_key():
@@ -348,12 +500,7 @@ async def rewrite_script(video: dict, video_type: str, index: int = 1, sleep=asy
         {"role": "system", "content": editor_system_prompt()},
         {"role": "user", "content": editor_user_prompt(video, video_type)},
     ]
-    try:
-        content = await _gemini_post(messages, sleep)
-    except WriterError as exc:
-        logger.warning("Gemini rewrite pass failed (%s); keeping the first draft.", exc)
-        return None
-    data = parse_json_object(content)
+    data = await _gemini_json(messages, sleep)
     if data is None:
         return None
     improved, _notes = repair_video(data, index=index, forced_type=video_type)
@@ -381,12 +528,8 @@ async def write_script(
             {"role": "system", "content": system_prompt()},
             {"role": "user", "content": user_prompt(niche, video_type, index, total, used_titles, used_hooks, feedback)},
         ]
-        content = await complete(messages, sleep=sleep)
-        data = parse_json_object(content)
-        if data is None:
-            feedback = ["response was not a valid JSON object"]
-            best_problems = feedback
-            continue
+        # Tries each writer once; malformed JSON gets one repair retry before fallback.
+        data, _writer = await complete_json(messages, sleep=sleep)
         video, _notes = repair_video(data, index=index, forced_type=video_type)
         ensure_scene_variety(video)
         problems = _script_problems(video, history_titles, history_hooks)
