@@ -1,0 +1,65 @@
+name: Engine 3 worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      batch_id:
+        description: "Engine 3 batch id that asked for this run. The worker drains all queued batches."
+        required: false
+        type: string
+  schedule:
+    # Fallback only: picks up queued batches when the API could not start a run
+    # (for example when GITHUB_ENGINE2_TOKEN has no Actions write access).
+    - cron: "*/30 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine3-worker
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SYNCRAL_API_URL: https://syncral-auth-test-80yj.onrender.com
+      WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
+      CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      ENGINE3_HANDLE: ${{ secrets.ENGINE3_HANDLE }}
+      ENGINE3_BATCH_ID: ${{ inputs.batch_id }}
+      STICK_VOICE_DIR: /tmp/voices
+      # The worker uploads finished mp4s to the same object storage as clips.
+      AWS_ENDPOINT_URL_S3: ${{ secrets.AWS_ENDPOINT_URL_S3 }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET || 'yapspawn-media' }}
+      AWS_REGION: ${{ secrets.AWS_REGION || 'us-east-2' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-media.txt
+      - name: Install FFmpeg and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-media.txt
+      - name: Download Piper voice (en_US-ryan-high)
+        working-directory: backend
+        run: |
+          python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
+      - name: Run Engine 3 worker (drains the queue, then exits)
+        working-directory: backend
+        env:
+          LOG_LEVEL: INFO
+        run: python -m app.worker --engine3
