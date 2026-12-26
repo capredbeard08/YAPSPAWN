@@ -2,21 +2,25 @@
 
 The web request only creates a batch row. The media worker writes the scripts
 with Cerebras (Groq fallback), renders the videos with the ported engine and
-Piper voice, uploads the mp4s to the same object storage the worker uses for
-clips, and reports progress back here.
+Piper voice, and reports progress back here. On GitHub Actions the finished
+mp4s go into the run artifact (name engine3-videos) and this API downloads them
+from GitHub, the same way Engine 2 does. Object storage stays as a fallback for
+workers that do not run on GitHub.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import tempfile
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +42,10 @@ logger = logging.getLogger(__name__)
 PRIVACY = {"private", "unlisted", "public"}
 STALE_AFTER = timedelta(minutes=45)
 WRITER_KEY_ERROR = "Stick studio writer key is missing (CEREBRAS_API_KEY)"
+ARTIFACT_NAME = "engine3-videos"
+ARTIFACT_SCHEME = "github-artifact://"
+ARTIFACT_EXPIRED = "The finished video is no longer available from GitHub (worker files expire after 90 days)."
+_artifact_locks: dict[str, asyncio.Lock] = {}
 
 
 def video_out(v: Engine3Video) -> dict:
@@ -195,6 +203,88 @@ async def captions_md(batch_id: UUID, session: AsyncSession = Depends(get_sessio
     return PlainTextResponse(batch.captions_md, media_type="text/markdown")
 
 
+# --- GitHub artifact videos ---------------------------------------------------
+
+def _artifact_target(video: Engine3Video) -> tuple[int, str] | None:
+    """Return (run_id, path inside the artifact) for a GitHub artifact video."""
+    value = video.output_url or ""
+    if not value.startswith(ARTIFACT_SCHEME):
+        return None
+    run_part, _, rel = value[len(ARTIFACT_SCHEME):].partition("/")
+    parts = [p for p in rel.split("/") if p not in ("", ".", "..")]
+    if not run_part.isdigit() or not parts:
+        return None
+    return int(run_part), "/".join(parts)
+
+
+def _artifact_error(response: httpx.Response, action: str) -> None:
+    if response.is_success:
+        return
+    code = response.status_code
+    if code in (401, 403):
+        raise HTTPException(424, f"GitHub refused to {action}. Check that GITHUB_ENGINE2_TOKEN is valid and has Actions read access to the repository.")
+    if code == 404:
+        raise HTTPException(404, f"GitHub could not find the Engine 3 worker run or its artifact while trying to {action}.")
+    raise HTTPException(502, f"GitHub returned HTTP {code} while trying to {action}.")
+
+
+def _extract_artifact(zip_path: Path, target: Path, rel: str) -> None:
+    with zipfile.ZipFile(zip_path) as archive:
+        member = next((name for name in archive.namelist() if name == rel or name.endswith("/" + rel)), None)
+        if member is None:
+            raise HTTPException(404, "The GitHub artifact does not contain this video file.")
+        partial = target.with_suffix(".part")
+        with archive.open(member) as source, partial.open("wb") as destination:
+            shutil.copyfileobj(source, destination, 1024 * 1024)
+        partial.replace(target)
+
+
+async def _ensure_artifact_video(video: Engine3Video) -> Path:
+    """Download one Engine 3 mp4 from the GitHub run artifact and cache it."""
+    info = _artifact_target(video)
+    if info is None:
+        raise HTTPException(409, "This video has no stored file.")
+    run_id, rel = info
+    root = Path(settings.engine3_cache_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / str(run_id) / rel
+    if target.is_file() and target.stat().st_size > 0:
+        return target
+    lock = _artifact_locks.setdefault(f"{run_id}:{rel}", asyncio.Lock())
+    async with lock:
+        if target.is_file() and target.stat().st_size > 0:
+            return target
+        if not settings.github_engine2_token:
+            raise HTTPException(424, "Engine 3 videos are not set up on the server yet: GITHUB_ENGINE2_TOKEN is missing.")
+        repo = settings.github_engine2_repo
+        async with engine2._github() as client:
+            listing = await client.get(f"/repos/{repo}/actions/runs/{run_id}/artifacts")
+            _artifact_error(listing, "list the worker files")
+            artifact = next((a for a in listing.json().get("artifacts", []) if a.get("name") == ARTIFACT_NAME), None)
+            if artifact is None:
+                run_response = await client.get(f"/repos/{repo}/actions/runs/{run_id}")
+                _artifact_error(run_response, "read the worker run")
+                if run_response.json().get("status") != "completed":
+                    raise HTTPException(409, "The videos are still being saved by the GitHub run. Try again in a minute.")
+                raise HTTPException(404, ARTIFACT_EXPIRED)
+            if artifact.get("expired"):
+                raise HTTPException(404, ARTIFACT_EXPIRED)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".zip", delete=False) as handle:
+                zip_path = Path(handle.name)
+            try:
+                # httpx drops the Authorization header when GitHub redirects to its storage host.
+                async with client.stream("GET", f"/repos/{repo}/actions/artifacts/{artifact['id']}/zip", follow_redirects=True) as download:
+                    _artifact_error(download, "download the finished video")
+                    with zip_path.open("wb") as out:
+                        async for chunk in download.aiter_bytes(256 * 1024):
+                            out.write(chunk)
+                await asyncio.to_thread(_extract_artifact, zip_path, target, rel)
+            finally:
+                zip_path.unlink(missing_ok=True)
+    return target
+
+
 @router.get("/videos/{video_id}/video")
 async def video_file(video_id: UUID, session: AsyncSession = Depends(get_session)):
     video = await session.get(Engine3Video, video_id)
@@ -202,6 +292,8 @@ async def video_file(video_id: UUID, session: AsyncSession = Depends(get_session
         raise HTTPException(404, "Video not found.")
     if video.status != "ready":
         raise HTTPException(409, "This video is not ready yet.")
+    if _artifact_target(video) is not None:
+        return FileResponse(await _ensure_artifact_video(video), media_type="video/mp4")
     if video.storage_key:
         try:
             return RedirectResponse(create_playback_url(video.storage_key, 3600))
@@ -214,6 +306,8 @@ async def video_file(video_id: UUID, session: AsyncSession = Depends(get_session
 
 
 async def _download_video(video: Engine3Video) -> Path:
+    if _artifact_target(video) is not None:
+        return await _ensure_artifact_video(video)
     if video.storage_key:
         url = create_playback_url(video.storage_key, 3600)
     elif video.output_url:

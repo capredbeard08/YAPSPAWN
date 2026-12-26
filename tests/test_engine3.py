@@ -1,5 +1,9 @@
 import asyncio
+import io
 import json
+import zipfile
+from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -350,3 +354,238 @@ def test_write_script_repairs_model_output(monkeypatch):
     assert video["TYPE"] == "money truth"
     assert 1 <= len(video["TITLE"]) <= 2
     assert 4 <= len(video["TAGS"]) <= 6
+
+
+# --- GitHub artifact path -----------------------------------------------------
+
+class FakeVideo:
+    def __init__(self, **over):
+        self.id = over.get("id", uuid4())
+        self.status = over.get("status", "ready")
+        self.storage_key = over.get("storage_key")
+        self.output_url = over.get("output_url")
+        self.youtube = {}
+
+
+class VideoSession:
+    def __init__(self, video):
+        self.video = video
+
+    async def get(self, _model, _key):
+        return self.video
+
+    async def commit(self):
+        return None
+
+
+def artifact_client(video, monkeypatch, tmp_path):
+    from app import engine2
+
+    monkeypatch.setattr(settings, "github_engine2_token", "test-token")
+    monkeypatch.setattr(settings, "github_engine2_repo", "owner/repo")
+    monkeypatch.setattr(settings, "engine3_cache_dir", str(tmp_path / "engine3-cache"))
+    engine3_routes._artifact_locks.clear()
+    app = FastAPI()
+    app.include_router(engine3_routes.router)
+
+    async def allowed():
+        return None
+
+    async def fake_session():
+        yield VideoSession(video)
+
+    app.dependency_overrides[require_app_token] = allowed
+    app.dependency_overrides[get_session] = fake_session
+    return TestClient(app), engine2
+
+
+def zip_with_engine3_video(batch_id, slug, payload):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(f"engine3-artifacts/{batch_id}/other-video.mp4", b"other")
+        archive.writestr(f"engine3-artifacts/{batch_id}/{slug}.mp4", payload)
+    return buffer.getvalue()
+
+
+def artifact_video(url, slug="money-habits", batch_id="batch-1"):
+    return FakeVideo(output_url=f"github-artifact://555/{batch_id}/{slug}.mp4")
+
+
+def test_engine3_video_is_served_from_github_artifact_and_cached(monkeypatch, tmp_path):
+    payload = bytes(range(256)) * 40
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+    archive = zip_with_engine3_video("batch-1", "money-habits", payload)
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        path = request.url.path
+        if request.url.host == "blob.example":
+            return httpx.Response(200, content=archive)
+        if path.endswith("/zip"):
+            return httpx.Response(302, headers={"location": "https://blob.example/artifact.zip"})
+        if path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": [{"id": 42, "name": "engine3-videos", "expired": False}]})
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        first = client.get(f"/v1/engine3/videos/{video.id}/video")
+        second = client.get(f"/v1/engine3/videos/{video.id}/video")
+    finally:
+        engine2._TRANSPORT = None
+    assert first.status_code == 200 and first.content == payload
+    assert second.status_code == 200 and second.content == payload
+    assert [r for r in seen if r.url.path.endswith("/zip")].__len__() == 1  # served from cache
+    blob_request = next(r for r in seen if r.url.host == "blob.example")
+    assert "authorization" not in blob_request.headers  # the GitHub token must not follow the redirect
+    assert any(r.url.path == "/repos/owner/repo/actions/runs/555/artifacts" for r in seen)
+
+
+def test_engine3_expired_artifact_is_explained(monkeypatch, tmp_path):
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+
+    def handler(request):
+        if request.url.path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": [{"id": 1, "name": "engine3-videos", "expired": True}]})
+        raise AssertionError(f"unexpected request {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 404 and "90 days" in response.json()["detail"]
+
+
+def test_engine3_missing_artifact_on_finished_run_is_404(monkeypatch, tmp_path):
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+
+    def handler(request):
+        if request.url.path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": []})
+        if request.url.path.endswith("/runs/555"):
+            return httpx.Response(200, json={"id": 555, "status": "completed", "conclusion": "success"})
+        raise AssertionError(f"unexpected request {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 404 and "90 days" in response.json()["detail"]
+
+
+def test_engine3_missing_artifact_while_run_still_going_is_retryable(monkeypatch, tmp_path):
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+
+    def handler(request):
+        if request.url.path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": []})
+        if request.url.path.endswith("/runs/555"):
+            return httpx.Response(200, json={"id": 555, "status": "in_progress", "conclusion": None})
+        raise AssertionError(f"unexpected request {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 409 and "Try again" in response.json()["detail"]
+
+
+def test_engine3_publish_downloads_from_artifact(monkeypatch, tmp_path):
+    from app import engine3_routes as routes
+
+    payload = b"artifact-video"
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+    archive = zip_with_engine3_video("batch-1", "money-habits", payload)
+    uploads = []
+
+    def handler(request):
+        if request.url.host == "blob.example":
+            return httpx.Response(200, content=archive)
+        if request.url.path.endswith("/zip"):
+            return httpx.Response(302, headers={"location": "https://blob.example/artifact.zip"})
+        if request.url.path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": [{"id": 42, "name": "engine3-videos", "expired": False}]})
+        raise AssertionError(f"unexpected request {request.url}")
+
+    async def fake_credentials(_session, _channel_id):
+        return "credentials"
+
+    def fake_upload(credentials, file_path, metadata):
+        uploads.append((Path(file_path).read_bytes(), metadata))
+        return {"video_id": "abc123", "url": "https://www.youtube.com/watch?v=abc123"}
+
+    monkeypatch.setattr(routes, "_load_credentials", fake_credentials)
+    monkeypatch.setattr(routes, "upload_video", fake_upload)
+    engine2._TRANSPORT = httpx.MockTransport(handler)
+    try:
+        response = client.post(f"/v1/engine3/videos/{video.id}/publish", json={"title": "A title"})
+    finally:
+        engine2._TRANSPORT = None
+    assert response.status_code == 200 and response.json()["video_id"] == "abc123"
+    assert uploads[0][0] == payload
+
+
+def test_worker_stores_engine3_video_in_artifact_folder(monkeypatch, tmp_path):
+    from app import worker as worker_module
+
+    monkeypatch.setenv("ENGINE3_ARTIFACT_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "555")
+    source = tmp_path / "money-habits.mp4"
+    source.write_bytes(b"mp4-bytes")
+
+    def no_s3(_path, _key):
+        raise AssertionError("object storage must not be called on GitHub Actions")
+
+    monkeypatch.setattr(worker_module, "upload_to_storage", no_s3)
+    stored = worker_module.store_engine3_video(source, "batch-1", "money-habits")
+    assert stored == {"storage_key": None, "output_url": "github-artifact://555/batch-1/money-habits.mp4"}
+    saved = tmp_path / "artifacts" / "batch-1" / "money-habits.mp4"
+    assert saved.read_bytes() == b"mp4-bytes"
+    assert not source.exists()
+    assert sorted(p.name for p in (tmp_path / "artifacts" / "batch-1").iterdir()) == ["money-habits.mp4"]
+
+
+def test_worker_uses_object_storage_only_without_github_run(monkeypatch, tmp_path):
+    from app import worker as worker_module
+
+    monkeypatch.delenv("ENGINE3_ARTIFACT_DIR", raising=False)
+    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
+    source = tmp_path / "clip.mp4"
+    source.write_bytes(b"x")
+    calls = []
+
+    def fake_s3(path, key):
+        calls.append(key)
+        return "https://s3.example/" + key
+
+    monkeypatch.setattr(worker_module, "upload_to_storage", fake_s3)
+    stored = worker_module.store_engine3_video(source, "batch-1", "clip")
+    assert stored == {"storage_key": "engine3/batch-1/clip.mp4", "output_url": "https://s3.example/engine3/batch-1/clip.mp4"}
+    assert calls == ["engine3/batch-1/clip.mp4"]
+
+
+def test_engine3_workflow_uses_environment_and_no_aws_env():
+    yaml = pytest.importorskip("yaml")
+    root = Path(__file__).resolve().parents[1]
+    data = yaml.safe_load((root / ".github" / "workflows" / "engine3-worker.yml").read_text())
+    job = data["jobs"]["worker"]
+    assert job["environment"] == "feature/syncral-google-device-auth"
+    env = job["env"]
+    assert env["WORKER_TOKEN"] == "${{ secrets.WORKER_TOKEN }}"
+    assert env["CEREBRAS_API_KEY"] == "${{ secrets.CEREBRAS_API_KEY }}"
+    assert env["GROQ_API_KEY"] == "${{ secrets.GROQ_API_KEY }}"
+    assert not any(key.startswith("AWS_") for key in env)
+    assert "engine3-artifacts" in env["ENGINE3_ARTIFACT_DIR"]
+    upload = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
+    assert upload["with"]["name"] == "engine3-videos"
+    assert "engine3-artifacts" in upload["with"]["path"]
+    assert upload.get("if") == "always()"

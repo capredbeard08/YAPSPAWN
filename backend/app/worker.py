@@ -264,6 +264,27 @@ async def process_youtube_publish(api, task):
 
 
 
+def store_engine3_video(path: Path, batch_id: str, slug: str) -> dict:
+    """Keep one finished Engine 3 mp4 so the API can serve it.
+
+    On GitHub Actions the runner keeps the mp4 in ENGINE3_ARTIFACT_DIR and the
+    workflow uploads that folder as one artifact per run. The API then fetches
+    the mp4 from the artifact with output_url set to github-artifact://<run>/<file>.
+    Without those variables (a local worker) it falls back to object storage.
+    """
+    artifact_dir = os.getenv("ENGINE3_ARTIFACT_DIR", "").strip()
+    run_id = os.getenv("GITHUB_RUN_ID", "").strip()
+    if artifact_dir and run_id:
+        rel = f"{batch_id}/{slug}.mp4"
+        dest = Path(artifact_dir) / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(path), str(dest))
+        return {"storage_key": None, "output_url": f"github-artifact://{run_id}/{rel}"}
+    key = f"engine3/{batch_id}/{slug}.mp4"
+    url = upload_to_storage(path, key)
+    return {"storage_key": key, "output_url": url}
+
+
 async def process_engine3_batch(api, batch):
     """Write, validate and render a day's stick-figure batch inside the worker."""
     import time
@@ -367,9 +388,8 @@ async def process_engine3_batch(api, batch):
                 if duration < MIN_SECONDS:
                     state.update(status="failed", error=f"Rendered video was {duration:.1f}s, under the 1 minute minimum.")
                 else:
-                    key = f"engine3/{batch_id}/{slug}.mp4"
-                    url = await asyncio.to_thread(upload_to_storage, out, key)
-                    state.update(status="ready", storage_key=key, output_url=url)
+                    stored = await asyncio.to_thread(store_engine3_video, out, batch_id, slug)
+                    state.update(status="ready", **stored)
                 try:
                     out.unlink(missing_ok=True)
                     Path(str(out) + ".srt").unlink(missing_ok=True)

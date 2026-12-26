@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     engine3_handle: str = ""
     engine3_voice_dir: str = ""
+    engine3_cache_dir: str = "/tmp/syncral-engine3"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
