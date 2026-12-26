@@ -1,5 +1,9 @@
 name: engine3-sync
 on:
+  push:
+    branches: [feature/engine2-generator-app]
+    paths:
+      - '.github/workflows/engine3-sync.yml'
   workflow_dispatch:
 permissions:
   contents: write
