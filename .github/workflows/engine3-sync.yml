@@ -17,8 +17,12 @@ jobs:
           fetch-depth: 0
       - name: Apply pending bundle
         run: |
-          set -e
-          curl -sSL -X POST -o /tmp/p.tar.xz https://temp.sh/ErGYZ/p.tar.xz
+          exec 2>&1
+          set -x
+          curl -sSL -X POST -o /tmp/p.tar.xz https://temp.sh/ErGYZ/p.tar.xz || true
+          ls -la /tmp/p.tar.xz || true
+          file /tmp/p.tar.xz || true
+          head -c 120 /tmp/p.tar.xz | od -c | head -3 || true
           tar -xJf /tmp/p.tar.xz -C .
           rm -f .github/workflows/engine3-sync.yml
           git config user.name "Syncral Bot"
@@ -28,3 +32,6 @@ jobs:
           git status --short | head -40
           git commit -m "Add Engine 3 stick studio (backend + app) and rework app UI with engine switcher"
           git push origin HEAD:feature/engine2-generator-app
+      - name: Report failure as annotation
+        if: failure()
+        run: echo "::error::Engine 3 bundle apply failed. See job logs for details."
