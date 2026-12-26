@@ -1,6 +1,7 @@
 name: Engine 3 voice check
 
 on:
+  workflow_dispatch:
   push:
     branches: [feature/engine2-generator-app]
     paths:
@@ -54,7 +55,13 @@ jobs:
           STICK_TTS_MODEL: nano
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONPATH: backend
-        run: python spike/voice/runner_check.py
+        run: |
+          set +e
+          python spike/voice/runner_check.py > /tmp/check.log 2>&1
+          status=$?
+          tail -n 80 /tmp/check.log
+          cp /tmp/check.log spike/voice/last_run.log
+          exit $status
       - name: Upload voice render artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -63,6 +70,7 @@ jobs:
           path: |
             spike/voice/out
             spike/voice/result.json
+            spike/voice/last_run.log
           if-no-files-found: warn
           retention-days: 30
       - name: Commit reference clip and result
@@ -70,9 +78,9 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add backend/app/engine3/voices/chatterbox_reference.wav spike/voice/result.json 2>/dev/null || true
+          git add backend/app/engine3/voices/chatterbox_reference.wav spike/voice/result.json spike/voice/last_run.log 2>/dev/null || true
           if ! git diff --cached --quiet; then
-            git commit -m 'Add fixed Chatterbox reference clip and voice render result'
+            git commit -m 'Voice check result and log'
             git pull --rebase origin feature/engine2-generator-app || true
             git push origin HEAD:feature/engine2-generator-app
           fi
