@@ -1,0 +1,13 @@
+name: Env check
+on:
+  push:
+    branches: [feature/engine2-generator-app]
+    paths:
+      - '.github/workflows/env-check.yml'
+jobs:
+  e:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          env | grep -E '^(ACTIONS|GITHUB_RUN|RUNNER_TEMP)' | sed 's/=.*/=<set>/' | sort
+          echo done
