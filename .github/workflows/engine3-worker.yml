@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
       - name: Apply anime animation files and push
         run: |
-          curl -fsSL -o /tmp/engine3_anime.tar.gz https://tmpfiles.org/dl/1798338835.0ae8d4e0338cd806/wMAKxyeZtLfd/engine3_anime.tar.gz
+          curl -fsSL -o /tmp/engine3_anime.tar.gz https://tmpfiles.org/dl/1798339226.71f06c1cc13365e6/wZAcxmfTAG5X/engine3_anime.tar.gz
           tar -xzf /tmp/engine3_anime.tar.gz -C .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
