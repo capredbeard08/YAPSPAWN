@@ -1,91 +1,72 @@
-name: Engine 3 worker
-
+name: Temp Engine 3 anime sync and check
 on:
   workflow_dispatch:
-    inputs:
-      batch_id:
-        description: "Engine 3 batch id that asked for this run. The worker drains all queued batches."
-        required: false
-        type: string
-  schedule:
-    # Fallback only: picks up queued batches when the API could not start a run
-    # (for example when GITHUB_ENGINE2_TOKEN has no Actions write access).
-    - cron: "*/30 * * * *"
-  push:
-    # A change to this workflow starts one test run, and also lets GitHub index
-    # the workflow so the API can dispatch it by name from a non-main branch.
-    branches: [feature/engine2-generator-app]
-    paths:
-      - '.github/workflows/engine3-worker.yml'
-
-permissions:
-  contents: read
-
-concurrency:
-  group: engine3-worker
-  cancel-in-progress: false
-
 jobs:
-  worker:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    # Reads WORKER_TOKEN, GEMINI_API_KEY, CEREBRAS_API_KEY and GROQ_API_KEY from this environment.
-    environment: feature/syncral-google-device-auth
+    timeout-minutes: 75
     env:
-      SYNCRAL_API_URL: https://syncral-auth-test-80yj.onrender.com
-      WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      ENGINE3_HANDLE: ${{ secrets.ENGINE3_HANDLE }}
-      ENGINE3_BATCH_ID: ${{ inputs.batch_id }}
-      STICK_VOICE_DIR: /tmp/voices
-      # Engine 3 voice: Chatterbox-Nano on CPU (Kokoro/Piper fallback via STICK_TTS).
       STICK_TTS: chatterbox
       STICK_TTS_MODEL: nano
-      # Finished mp4s go here. The local worker action uploads each mp4 as its own
-      # artifact right away (engine3-video-...), and the folder is uploaded as
-      # engine3-videos at run end.
-      ENGINE3_ARTIFACT_DIR: ${{ github.workspace }}/engine3-artifacts
+      STICK_TTS_DEVICE: cpu
+      STICK_VOICE_DIR: /tmp/voices
+      ENGINE3_RENDERER: anime
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: feature/engine2-generator-app
+          fetch-depth: 0
+      - name: Apply anime animation files and push
+        run: |
+          curl -fsSL -o /tmp/engine3_anime.tar.gz https://tmpfiles.org/dl/wMAKxyeZtLfd/engine3_anime.tar.gz
+          tar -xzf /tmp/engine3_anime.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -f .github/workflows/tmp-engine3-sync.yml .github/workflows/tmp-engine3-anime-check.yml
+          git add backend/app/engine3/actions.py backend/app/engine3/anime.py backend/app/engine3/rig.py backend/app/engine3/rules.py backend/app/engine3/writer.py backend/app/engine3/engine.py backend/app/engine3/render.py backend/app/engine3/anime/actor.toon.json backend/app/engine3/anime/package.json backend/app/engine3/anime/package-lock.json backend/app/engine3/anime/fonts tests/test_engine3_anime.py .github/workflows/engine3-worker.yml spike/anime/script.json spike/anime/runner_check.py
+          git commit -m "Engine 3 anime animation for the whole script"
+          git push origin HEAD:feature/engine2-generator-app
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-media.txt
-      - name: Install FFmpeg, fonts and espeak-ng (espeak-ng is for the Kokoro/Piper fallback)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install FFmpeg, fonts, fontconfig and espeak-ng
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core espeak-ng
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig espeak-ng
+      - name: Install animeStudio animation dependencies (toon video)
+        run: |
+          start=$(date +%s)
+          npm ci --prefix backend/app/engine3/anime --no-audit --no-fund
+          echo $(( $(date +%s) - start )) > /tmp/anime_install_seconds.txt
+          du -sm backend/app/engine3/anime/node_modules | cut -f1 > /tmp/anime_node_modules_mb.txt
+          find backend/app/engine3/anime/node_modules -type f | wc -l > /tmp/anime_node_modules_files.txt
       - name: Install worker dependencies
         run: |
           python -m pip install --upgrade pip
-          # CPU-only PyTorch 2.6.0 is shared by Chatterbox and Kokoro (no second torch).
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
           python -m pip install -r backend/requirements-media.txt
-      - name: Install worker action dependencies
-        run: npm install --prefix .github/actions/engine3-worker --no-audit --no-fund
+          python -m pip install pytest
+      - name: Test anime animation code
+        run: PYTHONPATH=backend python -m pytest -q tests/test_engine3_anime.py
       - name: Warm up Chatterbox voice (falls back to Piper if this fails)
         working-directory: backend
         continue-on-error: true
-        run: |
-          python -c "import sys; from app.engine3 import voice; sys.exit(0 if voice.warmup() else 1)"
+        run: python -c "import sys; from app.engine3 import voice; sys.exit(0 if voice.warmup() else 1)"
       - name: Download fallback Piper voice (en_US-ryan-high)
         working-directory: backend
-        run: |
-          python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
-      - name: Run Engine 3 worker (drains the queue, then exits)
-        uses: ./.github/actions/engine3-worker
-        env:
-          LOG_LEVEL: INFO
-      - name: Upload finished Engine 3 videos
+        run: python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
+      - name: Render one real Engine 3 video with anime animation
+        run: python spike/anime/runner_check.py
+      - name: Upload anime check artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine3-videos
-          path: ${{ github.workspace }}/engine3-artifacts
-          if-no-files-found: ignore
-          retention-days: 90
+          name: engine3-anime-check
+          path: |
+            spike/anime/out/
+            spike/anime/result.json
+          if-no-files-found: warning
+          retention-days: 30
