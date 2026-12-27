@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-26T23:55:52Z",
+  "generated_at": "2026-12-27T00:38:08Z",
   "python": "3.11.18",
   "install": {
-    "old_requirements_seconds": "38",
+    "old_requirements_seconds": "37",
     "old_site_packages_mb": "1803",
-    "new_requirements_seconds": "56",
+    "new_requirements_seconds": "52",
     "new_site_packages_mb": "2468",
-    "torch_install_seconds": "19"
+    "torch_install_seconds": "16"
   },
   "provider": "chatterbox",
   "model_setting": "nano",
@@ -17,177 +17,119 @@
     "rate": 24000,
     "channels": 1,
     "bytes": 560684,
-    "generated_this_run": true,
+    "generated_this_run": false,
     "sha256": "3497ff51aae0e01cca796b7bf506ccbc632b7fef2e983ab1a81555bf1e61ccf5",
     "text": "Let me tell you a story. It is not about luck, and it is not about working harder. It is about one small choice you make every single day, and the quiet power it gives you over time."
   },
   "exaggeration_tests": [
     {
       "exaggeration": "0.5",
-      "seconds": 4.96,
-      "words_per_second": 3.63,
-      "seconds_to_generate": 10.93,
-      "rms": 0.03,
-      "peak": 0.2941
+      "seconds": 4.88,
+      "words_per_second": 3.69,
+      "seconds_to_generate": 43.59,
+      "rms": 0.0282,
+      "peak": 0.2818
     },
     {
       "exaggeration": "0.7",
-      "seconds": 5.12,
-      "words_per_second": 3.52,
-      "seconds_to_generate": 8.9,
-      "rms": 0.0298,
-      "peak": 0.2521
+      "seconds": 5.52,
+      "words_per_second": 3.26,
+      "seconds_to_generate": 6.03,
+      "rms": 0.033,
+      "peak": 0.3883
     },
     {
       "exaggeration": "1.0",
-      "seconds": 4.84,
-      "words_per_second": 3.72,
-      "seconds_to_generate": 8.45,
-      "rms": 0.0292,
-      "peak": 0.2963
+      "seconds": 4.8,
+      "words_per_second": 3.75,
+      "seconds_to_generate": 5.54,
+      "rms": 0.0281,
+      "peak": 0.2341
     }
   ],
   "exaggeration_kept": 0.7,
   "tag_test": {
     "with_tag": {
       "text": "I kept going [chuckle] anyway.",
-      "seconds": 2.56,
-      "rms": 0.0254,
-      "peak": 0.2387
+      "seconds": 1.96,
+      "rms": 0.0205,
+      "peak": 0.176
     },
     "without_tag": {
       "text": "I kept going anyway.",
-      "seconds": 1.48,
-      "rms": 0.0227,
-      "peak": 0.1619
+      "seconds": 1.56,
+      "rms": 0.0248,
+      "peak": 0.1819
     },
     "strip_check": "I kept going anyway."
   },
   "render": {
-    "wall_seconds": 117.8,
-    "returned_seconds": 64.0,
+    "wall_seconds": 84.4,
+    "returned_seconds": 64.28,
     "voice_used": "chatterbox",
-    "voice_log": "Chatterbox voice: model=nano exaggeration=0.70 total=61.9s (OUTSIDE 64-75s window; change script words, not audio speed)",
+    "voice_log": "Chatterbox voice: model=nano exaggeration=0.70 total=64.3s (in 64-75s window)",
     "probe": {
-      "seconds": 64.0,
+      "seconds": 64.27,
       "audio_codec": "aac",
       "audio_rate": "44100",
       "audio_channels": 2,
-      "audio_seconds": 64.0,
+      "audio_seconds": 64.25,
       "video_codec": "h264",
       "video_size": "1080x1920",
       "fps": "30/1",
-      "bytes": 2675798
+      "bytes": 2796268
     },
     "in_64_75_window": true,
-    "word_count_raw": 179,
-    "word_count_spoken": 176,
+    "word_count_raw": 197,
+    "word_count_spoken": 194,
     "beat_count": 16,
     "check_batch_problems": [],
     "repair_notes": [],
-    "srt_caption_blocks": 51,
+    "srt_caption_blocks": 57,
     "srt_has_brackets": false,
     "srt_has_tag_words": false,
     "srt_first_last": [
       "1",
-      "00:00:00,600 --> 00:00:01,631",
-      "51",
-      "00:01:00,302 --> 00:01:00,570"
+      "00:00:00,600 --> 00:00:01,617",
+      "57",
+      "00:01:02,698 --> 00:01:02,930"
     ],
-    "mp4_bytes": 2675798
+    "mp4_bytes": 2796268
   },
   "fetch_test": {
-    "run_id": "52027707717",
-    "runtime_env_present": false,
+    "run_id": "52032333550",
+    "runtime_env_present": true,
     "github_token_present": true,
-    "short_a_seconds": 64.0,
+    "short_a_seconds": 6.98,
     "stored_a": {
       "storage_key": null,
-      "output_url": "github-artifact://52027707717/check-46d0c5ca/video-a.mp4"
+      "output_url": "github-artifact://52032333550/check-7f7a6477/video-a.mp4"
     },
-    "a_artifact_bytes": 1681299,
-    "batch_id": "check-46d0c5ca",
-    "fetch_status": 409,
+    "a_artifact_bytes": 243065,
+    "batch_id": "check-7f7a6477",
+    "fetch_status": 200,
     "fetch_attempts": [
       409,
       409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409,
-      409
+      200
     ],
-    "fetch_seconds_after_b_start": 151.7,
-    "fetch_bytes": 86,
-    "fetch_bytes_match": false,
-    "b_still_rendering_when_fetched": false,
+    "fetch_seconds_after_b_start": 5.9,
+    "fetch_bytes": 243065,
+    "fetch_bytes_match": true,
+    "b_still_rendering_when_fetched": true,
     "run_status_when_fetched": "in_progress",
-    "per_video_artifact_name": "engine3-video-check-46d0c5ca-video-a",
-    "per_video_artifact_visible_at_fetch": false,
+    "per_video_artifact_name": "engine3-video-check-7f7a6477-video-a",
+    "per_video_artifact_visible_at_fetch": true,
     "batch_artifact_visible_at_fetch": false,
-    "artifacts_at_fetch": [],
-    "short_b_seconds": 64.0,
+    "artifacts_at_fetch": [
+      "engine3-video-check-7f7a6477-video-a"
+    ],
+    "short_b_seconds": 17.43,
     "short_b_error": null,
     "stored_b": {
       "storage_key": null,
-      "output_url": "github-artifact://52027707717/check-46d0c5ca/video-b.mp4"
+      "output_url": "github-artifact://52032333550/check-7f7a6477/video-b.mp4"
     },
-    "total_fetch_test_seconds": 183.6
+    "total_fetch_test_seconds": 30.5
   }
 }
