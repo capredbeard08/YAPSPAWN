@@ -1,5 +1,5 @@
 name: Engine 3 voice check
-run-name: Engine 3 voice check run 3
+run-name: Engine 3 voice check run 4
 
 on:
   workflow_dispatch:
@@ -55,7 +55,7 @@ jobs:
       - name: Install worker action dependencies
         run: npm install --prefix .github/actions/engine3-worker --no-audit --no-fund
       - name: Clear old failure log
-        run: rm -f spike/voice/last_run.log
+        run: git rm -f --ignore-unmatch spike/voice/last_run.log
       - name: Run voice and artifact check
         uses: ./.github/actions/engine3-worker
         env:
