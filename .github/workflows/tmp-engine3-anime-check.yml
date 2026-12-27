@@ -1,0 +1,61 @@
+name: Temp Engine 3 anime check
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      STICK_TTS: chatterbox
+      STICK_TTS_MODEL: nano
+      STICK_TTS_DEVICE: cpu
+      STICK_VOICE_DIR: /tmp/voices
+      ENGINE3_RENDERER: anime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/engine2-generator-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install FFmpeg, fonts, fontconfig and espeak-ng
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig espeak-ng
+      - name: Install animeStudio animation dependencies (toon video)
+        run: |
+          start=$(date +%s)
+          npm ci --prefix backend/app/engine3/anime --no-audit --no-fund
+          echo $(( $(date +%s) - start )) > /tmp/anime_install_seconds.txt
+          du -sm backend/app/engine3/anime/node_modules | cut -f1 > /tmp/anime_node_modules_mb.txt
+          find backend/app/engine3/anime/node_modules -type f | wc -l > /tmp/anime_node_modules_files.txt
+      - name: Install worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
+          python -m pip install -r backend/requirements-media.txt
+          python -m pip install pytest
+      - name: Test anime animation code
+        run: PYTHONPATH=backend python -m pytest -q tests/test_engine3_anime.py
+      - name: Warm up Chatterbox voice (falls back to Piper if this fails)
+        working-directory: backend
+        continue-on-error: true
+        run: python -c "import sys; from app.engine3 import voice; sys.exit(0 if voice.warmup() else 1)"
+      - name: Download fallback Piper voice (en_US-ryan-high)
+        working-directory: backend
+        run: python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
+      - name: Render one real Engine 3 video with anime animation
+        run: python spike/anime/runner_check.py
+      - name: Upload anime check artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine3-anime-check
+          path: |
+            spike/anime/out/
+            spike/anime/result.json
+          if-no-files-found: warning
+          retention-days: 30
