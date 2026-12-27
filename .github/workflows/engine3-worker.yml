@@ -24,8 +24,7 @@ jobs:
           tar -xzf /tmp/engine3_anime.tar.gz -C .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git rm -f .github/workflows/tmp-engine3-sync.yml .github/workflows/tmp-engine3-anime-check.yml
-          git add backend/app/engine3/actions.py backend/app/engine3/anime.py backend/app/engine3/rig.py backend/app/engine3/rules.py backend/app/engine3/writer.py backend/app/engine3/engine.py backend/app/engine3/render.py backend/app/engine3/anime/actor.toon.json backend/app/engine3/anime/package.json backend/app/engine3/anime/package-lock.json backend/app/engine3/anime/fonts tests/test_engine3_anime.py .github/workflows/engine3-worker.yml spike/anime/script.json spike/anime/runner_check.py
+          git add backend/app/engine3/actions.py backend/app/engine3/anime.py backend/app/engine3/rig.py backend/app/engine3/rules.py backend/app/engine3/writer.py backend/app/engine3/engine.py backend/app/engine3/render.py backend/app/engine3/anime/actor.toon.json backend/app/engine3/anime/package.json backend/app/engine3/anime/package-lock.json backend/app/engine3/anime/fonts tests/test_engine3_anime.py spike/anime/script.json spike/anime/runner_check.py
           git commit -m "Engine 3 anime animation for the whole script"
           git push origin HEAD:feature/engine2-generator-app
       - uses: actions/setup-python@v5
