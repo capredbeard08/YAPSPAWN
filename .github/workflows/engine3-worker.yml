@@ -43,8 +43,9 @@ jobs:
       # Engine 3 voice: Chatterbox-Nano on CPU (Kokoro/Piper fallback via STICK_TTS).
       STICK_TTS: chatterbox
       STICK_TTS_MODEL: nano
-      # Finished mp4s go here. Each mp4 is also uploaded as its own artifact right
-      # away (engine3-video-...), and the folder is uploaded as engine3-videos.
+      # Finished mp4s go here. The local worker action uploads each mp4 as its own
+      # artifact right away (engine3-video-...), and the folder is uploaded as
+      # engine3-videos at run end.
       ENGINE3_ARTIFACT_DIR: ${{ github.workspace }}/engine3-artifacts
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +66,8 @@ jobs:
           # CPU-only PyTorch 2.6.0 is shared by Chatterbox and Kokoro (no second torch).
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
           python -m pip install -r backend/requirements-media.txt
+      - name: Install worker action dependencies
+        run: npm install --prefix .github/actions/engine3-worker --no-audit --no-fund
       - name: Warm up Chatterbox voice (falls back to Piper if this fails)
         working-directory: backend
         continue-on-error: true
@@ -75,10 +78,9 @@ jobs:
         run: |
           python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
       - name: Run Engine 3 worker (drains the queue, then exits)
-        working-directory: backend
+        uses: ./.github/actions/engine3-worker
         env:
           LOG_LEVEL: INFO
-        run: python -m app.worker --engine3
       - name: Upload finished Engine 3 videos
         if: always()
         uses: actions/upload-artifact@v4
