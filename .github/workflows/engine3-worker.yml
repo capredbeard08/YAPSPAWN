@@ -1,6 +1,8 @@
 name: Temp Engine 3 anime sync and check
 on:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -68,5 +70,5 @@ jobs:
           path: |
             spike/anime/out/
             spike/anime/result.json
-          if-no-files-found: warning
+          if-no-files-found: warn
           retention-days: 30
