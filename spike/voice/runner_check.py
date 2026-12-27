@@ -182,7 +182,8 @@ def main() -> int:
     }
 
     # 5) Per-video artifact fetch while the next video is still rendering.
-    artifact_dir = OUT / "artifacts"
+    artifact_dir = Path(os.environ.get("ENGINE3_ARTIFACT_DIR") or (OUT / "artifacts"))
+    artifact_dir.mkdir(parents=True, exist_ok=True)
     os.environ["ENGINE3_ARTIFACT_DIR"] = str(artifact_dir)
     run_id = os.environ.get("GITHUB_RUN_ID", "")
     gh_token = os.environ.get("GITHUB_TOKEN", "")
@@ -210,6 +211,8 @@ def main() -> int:
         short_a = OUT / "short_a.mp4"
         short_b = OUT / "short_b.mp4"
         started = time.monotonic()
+        # Short test clips: no 64 s tail padding for these two fetch-test videos.
+        engine.TARGET_MIN = 1.0
         dur_a = engine3_render.render_video(
             render_video_obj(["Small habits build quiet wealth over time.", "Start today and let it grow."], "Video A"),
             str(short_a), seed=3,
@@ -218,6 +221,7 @@ def main() -> int:
         saved_a = artifact_dir / batch_id / "video-a.mp4"
         a_bytes = saved_a.read_bytes()
         (OUT / "short_a.mp4").write_bytes(a_bytes)
+        upload_started = time.monotonic()
         test.update({"short_a_seconds": round(dur_a, 2), "stored_a": stored_a, "a_artifact_bytes": len(a_bytes)})
 
         b_done = threading.Event()
@@ -229,8 +233,10 @@ def main() -> int:
                 dur_b.append(engine3_render.render_video(
                     render_video_obj([
                         "Small habits grow into calm and steady wealth.",
-                        "Give every dollar a quiet job to do.",
-                        "Then rest well and let your money work.",
+                        "Give every dollar a quiet job to do today.",
+                        "Then rest well and let your money work for you.",
+                        "Keep the plan simple and the fees very low.",
+                        "Watch the small choices become your best friend.",
                     ], "Video B"),
                     str(short_b), seed=4,
                 ))
@@ -240,7 +246,6 @@ def main() -> int:
                 b_done.set()
 
         thread = threading.Thread(target=render_b, daemon=True)
-        upload_started = time.monotonic()
         thread.start()
 
         from fastapi import FastAPI
@@ -283,7 +288,7 @@ def main() -> int:
         attempts = []
         response = None
         fetch_started = time.monotonic()
-        while time.monotonic() - fetch_started < 150:
+        while time.monotonic() - fetch_started < 60:
             response = client.get(f"/v1/engine3/videos/{fake.id}/video")
             attempts.append(response.status_code)
             if response.status_code == 200:
@@ -297,6 +302,7 @@ def main() -> int:
         artifacts = httpx.get(f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100", headers=headers, timeout=30).json().get("artifacts", [])
         names_at_fetch = [a.get("name") for a in artifacts]
         thread.join(timeout=300)
+        engine.TARGET_MIN = 64.0
         stored_b = worker_module.store_engine3_video(short_b, batch_id, "video-b") if short_b.exists() else None
         if (artifact_dir / batch_id / "video-b.mp4").exists():
             (OUT / "short_b.mp4").write_bytes((artifact_dir / batch_id / "video-b.mp4").read_bytes())
@@ -329,4 +335,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        code = main()
+    except Exception:
+        import traceback
+        text = traceback.format_exc()
+        (ROOT / "spike" / "voice" / "last_run.log").write_text(text)
+        print(text)
+        code = 1
+    raise SystemExit(code)

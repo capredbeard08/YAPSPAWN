@@ -623,6 +623,7 @@ def test_engine3_workflow_uses_environment_and_no_aws_env():
     text = (root / ".github" / "workflows" / "engine3-worker.yml").read_text()
     assert "espeak-ng" in text and "chatterbox" in text.lower()
     assert "torch==2.6.0" in text and "download.pytorch.org/whl/cpu" in text
+    assert "uses: ./.github/actions/engine3-worker" in text
     requirements = (root / "backend" / "requirements-media.txt").read_text()
     assert "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@" in requirements
     assert "kokoro" in requirements and "soundfile" in requirements and "piper-tts" in requirements
@@ -694,80 +695,131 @@ def test_engine3_expired_per_video_artifact_falls_back_to_batch(monkeypatch, tmp
     assert any(r.url.path == "/repos/owner/repo/actions/artifacts/42/zip" for r in seen)
 
 
-def _fake_runtime_token():
-    import base64 as _b64
-    claims = {"scp": "Actions.Results:run-backend-1:job-backend-2"}
-    body = _b64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-    return "header." + body + ".signature"
-
-
-def test_worker_uploads_per_video_artifact_right_after_render(monkeypatch, tmp_path):
+def test_worker_stages_video_for_per_video_artifact_action(monkeypatch, tmp_path):
     from app import worker as worker_module
 
     monkeypatch.setenv("ENGINE3_ARTIFACT_DIR", str(tmp_path / "artifacts"))
     monkeypatch.setenv("GITHUB_RUN_ID", "555")
-    monkeypatch.setenv("ACTIONS_RESULTS_URL", "https://results.example/")
-    monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", _fake_runtime_token())
     source = tmp_path / "money-habits.mp4"
     source.write_bytes(b"mp4-bytes")
-    seen = {}
+    monkeypatch.setattr(worker_module, "upload_to_storage", lambda *_a: (_ for _ in ()).throw(AssertionError("no s3")))
+    stored = worker_module.store_engine3_video(source, "batch-1", "money-habits")
+    assert stored == {"storage_key": None, "output_url": "github-artifact://555/batch-1/money-habits.mp4"}
+    saved = tmp_path / "artifacts" / "batch-1" / "money-habits.mp4"
+    assert saved.read_bytes() == b"mp4-bytes"
+
+
+def test_engine3_worker_action_uploads_each_video_artifact():
+    root = Path(__file__).resolve().parents[1]
+    action_dir = root / ".github" / "actions" / "engine3-worker"
+    action = pytest.importorskip("yaml").safe_load((action_dir / "action.yml").read_text())
+    assert action["runs"]["using"] == "node20"
+    assert action["runs"]["main"] == "index.js"
+    index = (action_dir / "index.js").read_text()
+    assert "DefaultArtifactClient" in index
+    assert "engine3-video-" in index
+    assert "uploadArtifact(" in index and "retentionDays: 90" in index
+    assert "ENGINE3_ARTIFACT_DIR" in index and "setInterval" in index
+    pkg = json.loads((action_dir / "package.json").read_text())
+    assert pkg["dependencies"]["@actions/artifact"].startswith("2.")
+    workflow = (root / ".github" / "workflows" / "engine3-worker.yml").read_text()
+    assert "uses: ./.github/actions/engine3-worker" in workflow
+    assert "npm install --prefix .github/actions/engine3-worker" in workflow
+
+
+def test_engine3_workflow_uses_environment_and_no_aws_env():
+    yaml = pytest.importorskip("yaml")
+    root = Path(__file__).resolve().parents[1]
+    data = yaml.safe_load((root / ".github" / "workflows" / "engine3-worker.yml").read_text())
+    job = data["jobs"]["worker"]
+    assert job["environment"] == "feature/syncral-google-device-auth"
+    env = job["env"]
+    assert env["WORKER_TOKEN"] == "${{ secrets.WORKER_TOKEN }}"
+    assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
+    assert env["CEREBRAS_API_KEY"] == "${{ secrets.CEREBRAS_API_KEY }}"
+    assert env["GROQ_API_KEY"] == "${{ secrets.GROQ_API_KEY }}"
+    assert env["STICK_TTS"] == "chatterbox" and env["STICK_TTS_MODEL"] == "nano"
+    assert not any(key.startswith("AWS_") for key in env)
+    assert "engine3-artifacts" in env["ENGINE3_ARTIFACT_DIR"]
+    upload = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
+    assert upload["with"]["name"] == "engine3-videos"
+    assert "engine3-artifacts" in upload["with"]["path"]
+    assert upload.get("if") == "always()"
+    setup = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/setup-python"))
+    assert setup["with"]["python-version"] == "3.11"
+    text = (root / ".github" / "workflows" / "engine3-worker.yml").read_text()
+    assert "espeak-ng" in text and "chatterbox" in text.lower()
+    assert "torch==2.6.0" in text and "download.pytorch.org/whl/cpu" in text
+    assert "uses: ./.github/actions/engine3-worker" in text
+    requirements = (root / "backend" / "requirements-media.txt").read_text()
+    assert "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@" in requirements
+    assert "kokoro" in requirements and "soundfile" in requirements and "piper-tts" in requirements
+    dockerfile = (root / "backend" / "Dockerfile").read_text()
+    assert "requirements-media.txt" in dockerfile and "torch==2.6.0" in dockerfile
+    render = (root / "render.yaml").read_text()
+    assert "GEMINI_API_KEY" in render
+
+
+def test_engine3_video_is_served_from_per_video_artifact_before_batch_exists(monkeypatch, tmp_path):
+    payload = bytes(range(256)) * 30
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("batch-1/money-habits.mp4", payload)
+    archive_bytes = buffer.getvalue()
+    seen = []
 
     def handler(request):
-        if request.url.path.endswith("/CreateArtifact"):
-            seen["create"] = json.loads(request.content)
-            assert request.headers["authorization"] == "Bearer " + _fake_runtime_token()
-            return httpx.Response(200, json={"ok": True, "signedUploadUrl": "https://blob.example/upload"})
+        seen.append(request)
+        path = request.url.path
         if request.url.host == "blob.example":
-            seen["put"] = request
-            return httpx.Response(201)
-        if request.url.path.endswith("/FinalizeArtifact"):
-            seen["finalize"] = json.loads(request.content)
-            return httpx.Response(200, json={"ok": True, "artifactId": 7})
+            return httpx.Response(200, content=archive_bytes)
+        if path == "/repos/owner/repo/actions/artifacts/99/zip":
+            return httpx.Response(302, headers={"location": "https://blob.example/artifact.zip"})
+        if path == "/repos/owner/repo/actions/runs/555/artifacts":
+            return httpx.Response(200, json={"artifacts": [
+                {"id": 99, "name": "engine3-video-batch-1-money-habits", "expired": False},
+            ]})
         raise AssertionError(f"unexpected request {request.method} {request.url}")
 
-    monkeypatch.setattr(worker_module, "upload_to_storage", lambda *_a: (_ for _ in ()).throw(AssertionError("no s3")))
-    worker_module._ARTIFACT_TRANSPORT = httpx.MockTransport(handler)
+    engine2._TRANSPORT = httpx.MockTransport(handler)
     try:
-        stored = worker_module.store_engine3_video(source, "batch-1", "money-habits")
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
     finally:
-        worker_module._ARTIFACT_TRANSPORT = None
-    assert stored == {"storage_key": None, "output_url": "github-artifact://555/batch-1/money-habits.mp4"}
-    assert seen["create"]["name"] == "engine3-video-batch-1-money-habits"
-    assert seen["create"]["version"] == 7 and seen["create"]["mimeType"] == "application/zip"
-    assert seen["create"]["workflowRunBackendId"] == "run-backend-1"
-    assert seen["create"]["workflowJobRunBackendId"] == "job-backend-2"
-    assert seen["put"].headers["x-ms-blob-type"] == "BlockBlob"
-    with zipfile.ZipFile(io.BytesIO(seen["put"].content)) as archive:
-        assert archive.namelist() == ["batch-1/money-habits.mp4"]
-        assert archive.read("batch-1/money-habits.mp4") == b"mp4-bytes"
-    import hashlib as _hashlib
-    assert seen["finalize"]["name"] == "engine3-video-batch-1-money-habits"
-    assert seen["finalize"]["size"] == str(len(seen["put"].content))
-    assert seen["finalize"]["hash"] == "sha256:" + _hashlib.sha256(seen["put"].content).hexdigest()
-    saved = tmp_path / "artifacts" / "batch-1" / "money-habits.mp4"
-    assert saved.exists()  # stays for the batch artifact upload at run end
+        engine2._TRANSPORT = None
+    assert response.status_code == 200 and response.content == payload
+    assert any(r.url.path == "/repos/owner/repo/actions/artifacts/99/zip" for r in seen)
+    assert not any(r.url.path.endswith("/runs/555") for r in seen)
 
 
-def test_worker_keeps_video_ready_when_per_video_upload_fails(monkeypatch, tmp_path):
-    from app import worker as worker_module
+def test_engine3_expired_per_video_artifact_falls_back_to_batch(monkeypatch, tmp_path):
+    payload = b"batch-video"
+    video = artifact_video(None)
+    client, engine2 = artifact_client(video, monkeypatch, tmp_path)
+    archive = zip_with_engine3_video("batch-1", "money-habits", payload)
+    seen = []
 
-    monkeypatch.setenv("ENGINE3_ARTIFACT_DIR", str(tmp_path / "artifacts"))
-    monkeypatch.setenv("GITHUB_RUN_ID", "555")
-    monkeypatch.setenv("ACTIONS_RESULTS_URL", "https://results.example/")
-    monkeypatch.setenv("ACTIONS_RUNTIME_TOKEN", _fake_runtime_token())
-    source = tmp_path / "clip.mp4"
-    source.write_bytes(b"mp4-bytes")
-    monkeypatch.setattr(worker_module, "upload_to_storage", lambda *_a: "https://s3.example/x")
-    worker_module._ARTIFACT_TRANSPORT = httpx.MockTransport(lambda request: httpx.Response(503))
+    def handler(request):
+        seen.append(request)
+        if request.url.host == "blob.example":
+            return httpx.Response(200, content=archive)
+        if request.url.path.endswith("/zip"):
+            return httpx.Response(302, headers={"location": "https://blob.example/artifact.zip"})
+        if request.url.path.endswith("/artifacts"):
+            return httpx.Response(200, json={"artifacts": [
+                {"id": 99, "name": "engine3-video-batch-1-money-habits", "expired": True},
+                {"id": 42, "name": "engine3-videos", "expired": False},
+            ]})
+        raise AssertionError(f"unexpected request {request.method} {request.url}")
+
+    engine2._TRANSPORT = httpx.MockTransport(handler)
     try:
-        stored = worker_module.store_engine3_video(source, "batch-1", "clip")
+        response = client.get(f"/v1/engine3/videos/{video.id}/video")
     finally:
-        worker_module._ARTIFACT_TRANSPORT = None
-    assert stored["output_url"] == "github-artifact://555/batch-1/clip.mp4"
-    assert (tmp_path / "artifacts" / "batch-1" / "clip.mp4").read_bytes() == b"mp4-bytes"
-
-
-
+        engine2._TRANSPORT = None
+    assert response.status_code == 200 and response.content == payload
+    assert any(r.url.path == "/repos/owner/repo/actions/artifacts/42/zip" for r in seen)
 
 
 def gemini_reply(text):

@@ -1,0 +1,10 @@
+{
+  "name": "engine3-worker-action",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Runs the Engine 3 worker and uploads each finished mp4 as its own GitHub artifact.",
+  "main": "index.js",
+  "dependencies": {
+    "@actions/artifact": "2.3.2"
+  }
+}

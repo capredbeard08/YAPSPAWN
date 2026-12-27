@@ -1,0 +1,10 @@
+name: 'Engine 3 worker with per-video artifacts'
+description: 'Runs the Engine 3 worker and uploads each finished mp4 as its own artifact (engine3-video-...) right after it appears.'
+inputs:
+  command:
+    description: 'Worker command, run in backend/'
+    required: false
+    default: 'python -m app.worker --engine3'
+runs:
+  using: 'node20'
+  main: 'index.js'

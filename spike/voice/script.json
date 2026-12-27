@@ -16,7 +16,7 @@
   ],
   "BEATS": [
     {
-      "sentence": "You check your bank app again like it owes you an apology.",
+      "sentence": "You check your bank app again like it really owes you an apology.",
       "scene": "one",
       "args": {
         "header": "MONEY CHECK",
@@ -35,7 +35,7 @@
       }
     },
     {
-      "sentence": "Here is the quiet truth that most people learn far too late.",
+      "sentence": "Here is the quiet truth that most people learn far too late in life.",
       "scene": "big",
       "args": {
         "main": "THE QUIET TRUTH"
@@ -71,7 +71,7 @@
       }
     },
     {
-      "sentence": "Start with one percent, and let it look almost silly.",
+      "sentence": "Start with one percent, and let it look almost completely silly.",
       "scene": "count",
       "args": {
         "v0": 0,
@@ -90,7 +90,7 @@
       }
     },
     {
-      "sentence": "But small money grows fast when you leave it alone for years.",
+      "sentence": "But small money grows fast when you leave it alone for many years.",
       "scene": "bars",
       "args": {
         "header": "TIME GROWS IT",
@@ -107,7 +107,7 @@
       }
     },
     {
-      "sentence": "The leak is never one big buy that you remember.",
+      "sentence": "The leak is never one big buy that you actually remember.",
       "scene": "leaky",
       "args": {
         "header": "THE LEAK",
@@ -124,7 +124,7 @@
       }
     },
     {
-      "sentence": "People with money say no to most of what they see.",
+      "sentence": "People with real money say no to most of what they see.",
       "scene": "two",
       "args": {
         "header": "SAY NO",
@@ -146,7 +146,7 @@
       }
     },
     {
-      "sentence": "So pick one small amount and move it tonight.",
+      "sentence": "So pick one small amount and move it tonight without waiting.",
       "scene": "one",
       "args": {
         "header": "TONIGHT",
