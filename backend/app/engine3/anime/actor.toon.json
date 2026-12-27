@@ -1,0 +1,89 @@
+{
+  "format": "toon",
+  "version": 1,
+  "name": "actor",
+  "meta": {
+    "description": "Front-facing white stick athlete on black for Engine 3. Hips, spine, head, two arm chains (shoulder/elbow/hand) and two leg chains (hip/knee/foot), IK on hands and feet. About 430 units tall. Overhead bar local y = -500; at a pull-up the hands hold the bar at x = +/-82, the body hangs straight under it, arms straight at the bottom and elbows down at the sides at the top."
+  },
+  "palette": {
+    "ink": "#070707",
+    "white": "#F5F5F5",
+    "dim": "#B8B8B8"
+  },
+  "art": {
+    "head": "<circle cx='0' cy='-396' r='34' fill='palette(ink)' stroke='palette(white)' stroke-width='10'/>",
+    "eyeOpen": "<circle cx='-13' cy='-402' r='4.5' fill='palette(white)'/><circle cx='13' cy='-402' r='4.5' fill='palette(white)'/>",
+    "eyeClosed": "<path d='M-22 -402 Q-13 -395 -4 -402' fill='none' stroke='palette(white)' stroke-width='4' stroke-linecap='round'/><path d='M4 -402 Q13 -395 22 -402' fill='none' stroke='palette(white)' stroke-width='4' stroke-linecap='round'/>",
+    "eyeTired": "<path d='M-21 -400 L-5 -400' fill='none' stroke='palette(white)' stroke-width='4' stroke-linecap='round'/><path d='M5 -400 L21 -400' fill='none' stroke='palette(white)' stroke-width='4' stroke-linecap='round'/>",
+    "brow": "<path d='M-22 -414 L-5 -410' fill='none' stroke='palette(white)' stroke-width='3.5' stroke-linecap='round'/><path d='M22 -414 L5 -410' fill='none' stroke='palette(white)' stroke-width='3.5' stroke-linecap='round'/>",
+    "mouthNeutral": "<path d='M-10 -371 Q0 -364 10 -371' fill='none' stroke='palette(white)' stroke-width='4' stroke-linecap='round'/>",
+    "mouthGrit": "<path d='M-11 -370 L11 -370' fill='none' stroke='palette(white)' stroke-width='5' stroke-linecap='round'/>",
+    "mouthFlat": "<path d='M-9 -371 L9 -371' fill='none' stroke='palette(white)' stroke-width='4' stroke-linecap='round'/>"
+  },
+  "skeleton": [
+    { "id": "root" },
+    { "id": "hips", "parent": "root", "from": [0, -190], "to": [0, -210], "mass": 2 },
+    { "id": "spine", "parent": "hips", "from": [0, -210], "to": [0, -330], "mass": 2 },
+    { "id": "head", "parent": "spine", "from": [0, -330], "to": [0, -430], "limits": { "rotation": [-40, 40] } },
+    { "id": "armL1", "parent": "spine", "from": [-30, -318], "to": [-46, -242], "mass": 1 },
+    { "id": "armL2", "parent": "armL1", "from": [-46, -242], "to": [-54, -164], "mass": 0.6 },
+    { "id": "armR1", "parent": "spine", "from": [30, -318], "to": [46, -242], "mass": 1 },
+    { "id": "armR2", "parent": "armR1", "from": [46, -242], "to": [54, -164], "mass": 0.6 },
+    { "id": "legL1", "parent": "hips", "from": [-16, -190], "to": [-20, -100], "mass": 1.5 },
+    { "id": "legL2", "parent": "legL1", "from": [-20, -100], "to": [-18, -8], "mass": 0.8 },
+    { "id": "legR1", "parent": "hips", "from": [16, -190], "to": [20, -100], "mass": 1.5 },
+    { "id": "legR2", "parent": "legR1", "from": [20, -100], "to": [18, -8], "mass": 0.8 }
+  ],
+  "parts": [
+    { "id": "armL", "type": "hose", "bones": ["armL1", "armL2"], "width": [13, 11], "fill": "palette(dim)", "cap": "round" },
+    { "id": "legL", "type": "hose", "bones": ["legL1", "legL2"], "width": [16, 12], "fill": "palette(dim)", "cap": "round" },
+    { "id": "legR", "type": "hose", "bones": ["legR1", "legR2"], "width": [16, 12], "fill": "palette(white)", "cap": "round" },
+    { "id": "body", "type": "hose", "bones": ["hips", "spine"], "width": [22, 18], "fill": "palette(white)", "cap": "round" },
+    { "id": "armR", "type": "hose", "bones": ["armR1", "armR2"], "width": [13, 11], "fill": "palette(white)", "cap": "round" },
+    { "id": "head", "type": "rigid", "bone": "head", "art": "head" },
+    { "id": "brow", "type": "rigid", "bone": "head", "art": "brow" },
+    { "id": "eyes", "type": "switch", "bone": "head", "variants": { "open": "eyeOpen", "closed": "eyeClosed", "tired": "eyeTired" }, "default": "open" },
+    { "id": "mouth", "type": "switch", "bone": "head", "variants": { "neutral": "mouthNeutral", "grit": "mouthGrit", "flat": "mouthFlat" }, "default": "neutral" }
+  ],
+  "anchors": {
+    "head": { "bone": "head", "at": [0, -396] },
+    "chin": { "bone": "head", "at": [0, -362] },
+    "hand": { "bone": "armR2", "at": [54, -164] },
+    "handB": { "bone": "armL2", "at": [-54, -164] }
+  },
+  "ik": [
+    { "id": "handL", "bones": ["armL1", "armL2"], "bend": -1 },
+    { "id": "handR", "bones": ["armR1", "armR2"], "bend": 1 },
+    { "id": "footL", "bones": ["legL1", "legL2"], "bend": -1 },
+    { "id": "footR", "bones": ["legR1", "legR2"], "bend": 1 }
+  ],
+  "physics": [
+    { "type": "jiggle", "bone": "spine", "stiffness": 0.55, "damping": 0.5, "translate": 0.2, "squash": 0.12 }
+  ],
+  "controls": {
+    "emotion": {
+      "type": "pose",
+      "poses": {
+        "neutral": {},
+        "effort": { "parts.eyes.variant": "open", "parts.mouth.variant": "grit" },
+        "tired": { "parts.eyes.variant": "tired", "parts.mouth.variant": "flat" },
+        "done": { "parts.eyes.variant": "closed", "parts.mouth.variant": "flat" },
+        "happy": { "parts.eyes.variant": "open", "parts.mouth.variant": "neutral" }
+      }
+    }
+  },
+  "behaviors": [
+    { "type": "blink", "id": "blink", "part": "eyes", "open": "open", "closed": "closed", "interval": [2.4, 4.6], "duration": 0.12 }
+  ],
+  "clips": {
+    "idle": {
+      "duration": 2.6,
+      "loop": true,
+      "tracks": {
+        "bones.root.y": [[0, 0], [1.3, -3], [2.6, 0]],
+        "bones.spine.rotation": [[0, 0], [1.3, 1.0], [2.6, 0]],
+        "bones.head.rotation": [[0, 0], [1.3, -1.2], [2.6, 0]]
+      }
+    }
+  }
+}

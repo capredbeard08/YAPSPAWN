@@ -11,6 +11,7 @@ import datetime
 import io
 import re
 
+from .actions import clean_action, infer_action, normalize_actors
 from .scenes import FALLBACK_SCENES, SCENE_NAMES, clean_args, scene_name
 
 DEFAULT_NICHE = "money, mindset and psychology"
@@ -154,7 +155,24 @@ def normalize_beats(raw_beats: object) -> tuple[list[dict], list[str]]:
             name = FALLBACK_SCENES[index % len(FALLBACK_SCENES)][0]
             raw_args = dict(FALLBACK_SCENES[index % len(FALLBACK_SCENES)][1])
             problems.append(f'beat {index + 1}: unknown scene "{raw_scene}" was mapped to "{name}"')
-        beats.append({"sentence": sentence, "scene": name, "args": clean_args(name, raw_args)})
+        args = clean_args(name, raw_args)
+        if isinstance(item, dict):
+            raw_action = item.get("action")
+            raw_actors = item.get("actors")
+        elif isinstance(item, (list, tuple)) and len(item) > 3:
+            raw_action, raw_actors = item[3], None
+        else:
+            raw_action, raw_actors = None, None
+        fallback = clean_action(raw_action) or infer_action(name, args, sentence)
+        if isinstance(raw_actors, list) and not clean_action(raw_action):
+            first_valid = next((clean_action(a.get("action")) for a in raw_actors
+                                if isinstance(a, dict) and clean_action(a.get("action"))), None)
+            if first_valid:
+                fallback = first_valid
+        actors = normalize_actors(raw_actors, fallback) or [{"action": fallback, "label": ""}]
+        action = clean_action(raw_action) or actors[0]["action"]
+        beats.append({"sentence": sentence, "scene": name, "args": args,
+                      "action": action, "actors": actors})
     if len(raw_beats) > 17:
         problems.append("more than 17 beats were trimmed")
     return beats, problems

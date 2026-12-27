@@ -26,6 +26,7 @@ import sys, os, math, json, subprocess, wave, glob, shutil, importlib.util, urll
 import numpy as np
 
 logger = logging.getLogger("syncral.engine3")
+LAST_RENDER_STATS = {}
 from PIL import Image, ImageDraw, ImageFont
 from .colors import color_rgb
 
@@ -302,8 +303,8 @@ def render(sc, out, seed=0, keep_work=False):
     """sc needs TITLE (list of 1-2 lines), SUBTITLE, BEATS [(sentence, scene_fn)], optional HANDLE.
     Returns the video length in seconds."""
     work = out + ".work"; os.makedirs(work, exist_ok=True)
-    sentences = [str(sent) for sent, _fn in sc.BEATS]
-    arrays = None; pauses = None; sr = SR; lead = 0.6; silent = False
+    sentences = [str(entry[0]) for entry in sc.BEATS]
+    arrays = None; pauses = None; sr = SR; lead = 0.6; silent = False; voice_used = "piper"
     # 1) Selected neural voice: chatterbox (default) or kokoro. No speed change.
     provider = os.environ.get("STICK_TTS", "").strip().lower()
     if provider not in ("piper", "kokoro", "chatterbox"):
@@ -319,9 +320,11 @@ def render(sc, out, seed=0, keep_work=False):
             if fitted is not None:
                 arrays, pauses, sr = fitted
                 lead = voice_mod.LEAD_IN
+                voice_used = provider
     # 2) Piper fallback (or SILENT when no Piper voice exists).
     if arrays is None:
         silent = VOICE is None
+        voice_used = "silent" if silent else "piper"
         if silent:
             sr = SR
             arrays = [np.zeros(int(max(1.6, len(s.split()) / WPS_SILENT) * sr), dtype=np.float32) for s in sentences]
@@ -336,7 +339,8 @@ def render(sc, out, seed=0, keep_work=False):
                 pauses.append(voice_mod.pause_after(sent) if voice_mod is not None else GAP)
             logger.warning("Used Piper fallback voice for %d beats", len(sentences))
     beats = []; pcm = [np.zeros(int(lead * sr), dtype=np.float32)]; cur = lead
-    for i, ((sent, fn), a) in enumerate(zip(sc.BEATS, arrays)):
+    for i, (entry, a) in enumerate(zip(sc.BEATS, arrays)):
+        sent, fn = entry[0], entry[1]
         dur = len(a) / sr
         beats.append((cur, dur, sent, fn)); cur += dur + pauses[i]
         pcm.append(np.asarray(a, dtype=np.float32)); pcm.append(np.zeros(int(pauses[i] * sr), dtype=np.float32))
@@ -360,10 +364,49 @@ def render(sc, out, seed=0, keep_work=False):
             f.write("Read one line per beat. Timing in the video assumes about 2.5 words a second.\n\n")
             for (st, du, sent, fn) in beats: f.write(f"[{st:5.1f}s] {sent}\n")
 
+    handle = getattr(sc, "HANDLE", "") or ""
+    # 3) Anime path (animeStudio `toon video` on the whole script). Falls back to Pillow on any problem.
+    global LAST_RENDER_STATS
+    anim_stats = None
+    renderer = os.environ.get("ENGINE3_RENDERER", "anime").strip().lower()
+    if renderer not in ("pillow", "old", "0", "false", "no"):
+        try:
+            from . import anime
+            timed = []
+            for i, (st, du, sent, fn) in enumerate(beats):
+                entry = sc.BEATS[i]
+                meta = entry[2] if len(entry) > 2 and isinstance(entry[2], dict) else {}
+                end = beats[i + 1][0] if i + 1 < len(beats) else total
+                timed.append({"sentence": sent, "start": st, "end": end, "scene": meta.get("scene"),
+                              "args": meta.get("args") or {}, "action": meta.get("action"), "actors": meta.get("actors")})
+            try:
+                workers = int(os.environ.get("ENGINE3_ANIME_WORKERS", "4") or 4)
+            except ValueError:
+                workers = 4
+            anim_stats = anime.render_animation(
+                timed_beats=timed, chunks=chunks, total=total, title=sc.TITLE, subtitle=sc.SUBTITLE,
+                handle=handle, work=work, out_path=out, mix_path=os.path.join(work, "mix.wav"),
+                ffmpeg=os.environ.get("FFMPEG_BIN", "ffmpeg"), workers=workers,
+            )
+        except Exception as exc:
+            anim_stats = None
+            logger.warning("Engine 3 anime path failed (%s: %s); using the Pillow renderer", type(exc).__name__, exc)
+    LAST_RENDER_STATS = {
+        "voice": voice_used, "silent": silent, "beats": len(beats), "total": round(total, 2),
+        "audio_seconds": round(len(voice) / sr, 2), "captions": len(chunks), "anime": anim_stats,
+    }
+    try:
+        with open(base + ".stats.json", "w") as f:
+            json.dump(LAST_RENDER_STATS, f)
+    except Exception:
+        pass
+    if anim_stats is not None:
+        if not keep_work: shutil.rmtree(work, ignore_errors=True)
+        return total
+    logger.warning("Engine 3 renderer: Pillow fallback")
     proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                              "-i", f"{work}/mix.wav", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
                              "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2", "-shortest", "-movflags", "+faststart", out], stdin=subprocess.PIPE)
-    handle = getattr(sc, "HANDLE", "") or ""
     for fi in range(int(total * FPS)):
         t = fi / FPS
         img = Image.new("RGB", (W, H), (0, 0, 0)); d = ImageDraw.Draw(img)

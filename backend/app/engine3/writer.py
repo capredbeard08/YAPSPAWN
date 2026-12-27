@@ -28,6 +28,7 @@ from .rules import (
     repair_video,
     word_count,
 )
+from .actions import WRITER_ACTION_RULES
 from .scenes import SCENE_CATALOG
 
 logger = logging.getLogger("syncral.engine3.writer")
@@ -120,9 +121,11 @@ def system_prompt() -> str:
         "- Headers, tags and labels: short ALL-CAPS strings (under 20 characters). Colours (col, hcol, rcol): "
         "\"YEL\", \"WHITE\", \"GREY\" or a hex code like \"#FFD640\".\n"
         "- SCENES (name and allowed args):\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
+        + WRITER_ACTION_RULES +
         "JSON shape: {\"slug\": \"short-topic-slug\", \"TYPE\": \"...\", \"TITLE\": [\"LINE ONE\", \"LINE TWO\"], "
         "\"SUBTITLE\": \"...\", \"CAPTION\": \"...\", \"TAGS\": [\"#money\"], "
-        "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"args\": {\"header\": \"SEND THIS\", \"pose\": \"point\", \"prop\": \"phone\", \"hcol\": \"YEL\"}}]}"
+        "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"action\": \"money\", \"actors\": [{\"action\": \"money\", \"label\": \"\"}], "
+        "\"args\": {\"header\": \"SEND THIS\", \"pose\": \"point\", \"prop\": \"phone\", \"hcol\": \"YEL\"}}]}"
     )
 
 
@@ -142,10 +145,13 @@ def editor_system_prompt() -> str:
         "types, big() at most 3 times, same TYPE as the draft.\n"
         "Keep the exact JSON shape: slug, TYPE, TITLE (1-2 ALL-CAPS lines, max 18 characters), "
         "SUBTITLE (ALL-CAPS, under 35 characters), CAPTION, TAGS (4-6 hashtags), "
-        "BEATS ({\"sentence\", \"scene\", \"args\"}). Use only these scenes:\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
+        "BEATS ({\"sentence\", \"scene\", \"action\", \"actors\", \"args\"}). Keep or improve every beat's action so the "
+        "figure acts out the sentence; keep the same 1-3 actors when present. Use only these scenes:\n  " + "\n  ".join(SCENE_CATALOG) + "\n"
+        + WRITER_ACTION_RULES +
         "JSON shape example: {\"slug\": \"money-trap\", \"TYPE\": \"money truth\", \"TITLE\": [\"LINE ONE\"], "
         "\"SUBTITLE\": \"...\", \"CAPTION\": \"...\", \"TAGS\": [\"#money\"], "
-        "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"args\": {\"header\": \"...\"}}]}"
+        "\"BEATS\": [{\"sentence\": \"...\", \"scene\": \"one\", \"action\": \"money\", \"actors\": [{\"action\": \"money\", \"label\": \"\"}], "
+        "\"args\": {\"header\": \"...\"}}]}"
     )
 
 

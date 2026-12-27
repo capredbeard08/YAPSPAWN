@@ -21,7 +21,10 @@ def render_video(video: dict, out_path: str, seed: int = 0, handle: str = "") ->
         sentence = str(beat.get("sentence") or "").strip()
         if not sentence:
             continue
-        beats.append((sentence, scenes.build_scene(beat.get("scene"), beat.get("args") or {})))
+        args = beat.get("args") or {}
+        beats.append((sentence, scenes.build_scene(beat.get("scene"), args), {
+            "scene": beat.get("scene"), "args": args, "action": beat.get("action"), "actors": beat.get("actors"),
+        }))
     if not beats:
         raise ValueError("The script has no spoken beats to render.")
     script = types.SimpleNamespace(

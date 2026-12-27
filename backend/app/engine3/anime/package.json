@@ -1,0 +1,12 @@
+{
+  "name": "syncral-engine3-anime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Engine 3 animation renderer: animeStudio core + toon CLI (resvg + ffmpeg).",
+  "type": "module",
+  "dependencies": {
+    "@anime-studio/cli": "0.7.0",
+    "@anime-studio/core": "0.7.0",
+    "@anime-studio/rigid": "0.7.0"
+  }
+}
