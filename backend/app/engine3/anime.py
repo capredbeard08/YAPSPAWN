@@ -615,10 +615,12 @@ def render_animation(*, timed_beats: list[dict], chunks: list[tuple[float, float
     if toon is None:
         logger.warning("Engine 3 anime: toon binary not found; using the Pillow renderer")
         return None
+    work = Path(work)
+    mix_path = Path(mix_path)
+    out_path = Path(out_path)
     if not mix_path.exists():
         logger.warning("Engine 3 anime: %s missing; using the Pillow renderer", mix_path)
         return None
-    work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     scene = build_scene_document(title, subtitle, handle, timed_beats, chunks, total)
     scene_path = work / "anime.scene.json"
@@ -643,7 +645,6 @@ def render_animation(*, timed_beats: list[dict], chunks: list[tuple[float, float
         tail = (proc.stderr or proc.stdout or "")[-1500:]
         logger.warning("Engine 3 anime: toon video failed (%s): %s", proc.returncode, tail)
         return None
-    out_path = Path(out_path)
     mux = subprocess.run([str(ff), "-v", "error", "-y", "-i", str(anim_mp4), "-i", str(mix_path),
                           "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
                           "-shortest", "-movflags", "+faststart", str(out_path)],
