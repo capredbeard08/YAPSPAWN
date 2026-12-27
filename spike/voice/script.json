@@ -35,7 +35,7 @@
       }
     },
     {
-      "sentence": "Here is the quiet truth that most people learn far too late in life.",
+      "sentence": "Here is the quiet truth that most people learn far too late in their own busy lives.",
       "scene": "big",
       "args": {
         "main": "THE QUIET TRUTH"
@@ -71,7 +71,7 @@
       }
     },
     {
-      "sentence": "Start with one percent, and let it look almost completely silly.",
+      "sentence": "Start with one small percent, and let it look almost completely silly.",
       "scene": "count",
       "args": {
         "v0": 0,
@@ -90,7 +90,7 @@
       }
     },
     {
-      "sentence": "But small money grows fast when you leave it alone for many years.",
+      "sentence": "But small money grows fast when you leave it alone for many quiet years.",
       "scene": "bars",
       "args": {
         "header": "TIME GROWS IT",
@@ -99,7 +99,7 @@
       }
     },
     {
-      "sentence": "Ten dollars a day becomes a quiet river of cash.",
+      "sentence": "Ten dollars a day becomes a quiet river of cash over time.",
       "scene": "wave",
       "args": {
         "header": "THE RIVER",
@@ -124,7 +124,7 @@
       }
     },
     {
-      "sentence": "People with real money say no to most of what they see.",
+      "sentence": "People with real money say no to most of what they see every day.",
       "scene": "two",
       "args": {
         "header": "SAY NO",
