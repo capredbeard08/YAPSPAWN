@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   sync:
-    if: github.event.head_commit.message == 'Temp Engine 2 sync workflow'
+    if: github.event.head_commit.message == 'Temp Engine 2 sync workflow 2'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +19,7 @@ jobs:
           git rm -q .github/workflows/engine2-sync.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A backend tests mobile/app/lib/engine2_page.dart
+          git add -A backend tests
+          git add -f mobile/app/lib/engine2_page.dart
           git commit -m 'Add Engine 2 Make a film generate route and always-on YouTube connection row'
           git push origin HEAD:feature/engine2-generator-app
