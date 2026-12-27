@@ -175,8 +175,12 @@ def test_scene_document_has_title_grey_subtitle_yellow_captions_on_voice_times()
         keys = scene["tracks"][f"layers.cap_{j}.opacity"]
         # caption appears on its real voice chunk start and is gone after the chunk end
         assert any(abs(k[0] - a) < 0.01 and k[1] == 1.0 for k in keys)
-        if b + 0.06 < 12.0:
-            assert any(abs(k[0] - (b + 0.06)) < 0.02 and k[1] == 0.0 for k in keys)
+        if b < 12.0:
+            assert any(abs(k[0] - b) < 0.02 and k[1] == 0.0 for k in keys)
+            # the next caption turns on at this same time: no double overlap
+            if j + 1 < len(chunks):
+                nxt = scene["tracks"][f"layers.cap_{j + 1}.opacity"]
+                assert any(abs(k[0] - chunks[j + 1][0]) < 0.01 and k[1] == 1.0 for k in nxt)
         else:
             assert all(k[1] == 1.0 for k in keys if k[0] >= 10.0)  # last caption stays to the end
     assert all("font-family='DejaVu Sans'" in l["art"] for l in scene["layers"] if "<text" in l["art"])

@@ -535,7 +535,7 @@ def build_scene_document(title: list[str] | str, subtitle: str, handle: str, tim
         if not text:
             continue
         a = max(0.0, round(a, 3))
-        b = min(total, round(b + 0.06, 3))
+        b = min(total, round(b, 3))
         if b <= a + 0.05:
             continue
         text = text.upper()
