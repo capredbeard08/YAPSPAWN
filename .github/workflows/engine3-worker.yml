@@ -20,12 +20,12 @@ jobs:
           fetch-depth: 0
       - name: Apply anime animation files and push
         run: |
-          curl -fsSL -o /tmp/engine3_anime.tar.gz https://tmpfiles.org/dl/1798339226.71f06c1cc13365e6/wZAcxmfTAG5X/engine3_anime.tar.gz
+          curl -fsSL -o /tmp/engine3_anime.tar.gz https://tmpfiles.org/dl/1798339914.9368696b80a7c587/wmAMxQfHYPQl/engine3_anime.tar.gz
           tar -xzf /tmp/engine3_anime.tar.gz -C .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add backend/app/engine3/actions.py backend/app/engine3/anime.py backend/app/engine3/rig.py backend/app/engine3/rules.py backend/app/engine3/writer.py backend/app/engine3/engine.py backend/app/engine3/render.py backend/app/engine3/anime/actor.toon.json backend/app/engine3/anime/package.json backend/app/engine3/anime/package-lock.json backend/app/engine3/anime/fonts tests/test_engine3_anime.py spike/anime/script.json spike/anime/runner_check.py
-          git commit -m "Engine 3 anime animation for the whole script"
+          git commit -m "Fix anime render paths for string mix path" || true
           git push origin HEAD:feature/engine2-generator-app
       - uses: actions/setup-python@v5
         with:
