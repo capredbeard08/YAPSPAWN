@@ -1,0 +1,267 @@
+import json
+
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from app import engine2_generate as gen
+from app.config import settings
+from app.db import get_session
+from app.engine2 import validate_spec
+from app.security import require_app_token
+
+SOURCE = (
+    "The Niger River is the main river of West Africa, extending about 4,180 km (2,600 mi). "
+    "Its source is in the Guinea Highlands in south-eastern Guinea near the Sierra Leone border. "
+    "It runs in a crescent through Mali, Niger, on the border with Benin and then through Nigeria, "
+    "discharging through a massive delta, the Niger Delta, into the Gulf of Guinea in the Atlantic Ocean. "
+    "The Niger is the third-longest river in Africa, exceeded only by the Nile and the Congo. "
+    "The Niger's source is 240 km (150 mi) inland from the Atlantic Ocean, but the river runs in a 4,180 km arc, "
+    "taking a path first northeast and then southeast before reaching the Gulf of Guinea. "
+    "Its tributaries include the Benue River, and the delta is one of the largest wetlands in the world."
+)
+
+PLACES = {
+    "Niger River": (-4.0, 11.0), "Guinea Highlands": (-10.7, 9.1), "Mali": (-2.0, 17.0),
+    "Niger": (8.0, 17.0), "Nigeria": (8.0, 9.6), "Niger Delta": (6.2, 4.8), "Gulf of Guinea": (0.0, 3.0),
+}
+
+
+def sentence(text, quote, center, **extra):
+    base = {"text": text, "source_quote": quote, "title": "Born by the sea", "center": center, "scale": "region",
+            "country": None, "labels": [], "arrow_from": None, "arrow_to": None}
+    base.update(extra)
+    return base
+
+
+def good_draft():
+    return {
+        "sentences": [
+            sentence("The River Niger begins in the highlands of Guinea, only a short distance from the Atlantic Ocean.",
+                     "The Niger's source is 240 km (150 mi) inland from the Atlantic Ocean", "Guinea Highlands", country="Guinea"),
+            sentence("Yet instead of flowing to the sea, it sets off on a great arc through the heart of West Africa.",
+                     "taking a path first northeast and then southeast before reaching the Gulf of Guinea", "Niger River", scale="wide"),
+            sentence("It crosses Mali, then Niger, then runs along the border with Benin and on through Nigeria.",
+                     "It runs in a crescent through Mali, Niger, on the border with Benin and then through Nigeria", "Mali",
+                     country="Mali", arrow_from="Guinea Highlands", arrow_to="Niger Delta", labels=["Mali", "Atlantis"]),
+            sentence("Along the way it becomes the third longest river in Africa, behind only the Nile and the Congo.",
+                     "The Niger is the third-longest river in Africa, exceeded only by the Nile and the Congo", "Niger", country="Niger"),
+            sentence("Finally it spreads out through a massive delta and reaches the Gulf of Guinea.",
+                     "discharging through a massive delta, the Niger Delta, into the Gulf of Guinea", "Niger Delta", scale="close"),
+            sentence("A river born beside one ocean, that travelled thousands of kilometres to find it.", None, "Gulf of Guinea", scale="global"),
+        ],
+        "youtube": {"title": "The River Niger: Born Beside the Sea, It Runs Away", "description": "A river that starts close to the ocean takes a huge detour. Here is why.",
+                    "hashtags": ["RiverNiger", "Africa", "#maps"], "tags": ["River Niger", "West Africa"]},
+    }
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+class FakeSession:
+    async def rollback(self): pass
+    async def commit(self): pass
+
+
+def wiki_handler(source=SOURCE, titles_known=None):
+    known = titles_known if titles_known is not None else PLACES
+
+    def handler(request):
+        q = dict(request.url.params)
+        if q.get("action") == "opensearch":
+            return httpx.Response(200, json=[q["search"], ["Niger River"], [], []])
+        if "extracts" in q.get("prop", ""):
+            if q["titles"] == "Missing Page":
+                return httpx.Response(200, json={"query": {"pages": [{"title": "Missing Page", "missing": True}]}})
+            return httpx.Response(200, json={"query": {"redirects": [{"from": q["titles"], "to": "Niger River"}], "pages": [
+                {"pageid": 1, "title": "Niger River", "extract": source, "coordinates": [{"lat": 9.0, "lon": -10.0, "primary": True}]}]}})
+        pages = []
+        for title in q["titles"].split("|"):
+            if title in known:
+                lon, lat = known[title]
+                pages.append({"pageid": 2, "title": title, "coordinates": [{"lat": lat, "lon": lon, "primary": True}]})
+            else:
+                pages.append({"title": title, "missing": True})
+        return httpx.Response(200, json={"query": {"pages": pages}})
+
+    return handler
+
+
+class Groq:
+    def __init__(self, *answers):
+        self.answers, self.requests = list(answers), []
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        self.requests.append(body)
+        answer = self.answers.pop(0)
+        if isinstance(answer, httpx.Response):
+            return answer
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "gsk-test")
+    monkeypatch.setattr(settings, "groq_model", "openai/gpt-oss-120b")
+    monkeypatch.setattr(settings, "groq_fallback_model", "openai/gpt-oss-20b")
+    used = set()
+
+    async def used_keys(session): return set(used)
+    async def mark_used(session, key, title): used.add(key)
+    async def reset_used(session): used.clear()
+    async def no_sleep(_): return None
+
+    monkeypatch.setattr(gen, "_used_keys", used_keys)
+    monkeypatch.setattr(gen, "_mark_used", mark_used)
+    monkeypatch.setattr(gen, "_reset_used", reset_used)
+    monkeypatch.setattr(gen, "_sleep", no_sleep)
+    monkeypatch.setattr(gen, "TOPICS", ["Niger River"])
+    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(wiki_handler()))
+    yield used
+    gen._WIKI_TRANSPORT = None
+    gen._GROQ_TRANSPORT = None
+
+
+def groq(*answers):
+    mock = Groq(*answers)
+    gen._GROQ_TRANSPORT = httpx.MockTransport(mock)
+    return mock
+
+
+async def run(topic=None):
+    return await gen.generate(FakeSession(), topic)
+
+
+@pytest.mark.anyio
+async def test_happy_path_builds_a_valid_placed_spec(setup):
+    mock = groq(good_draft())
+    result = await run()
+    spec = result["spec"]
+    validate_spec(spec)  # the render endpoint will accept it as is
+    scenes = spec["scene_plan"]["scenes"]
+    assert len(scenes) == 6 and spec["narration"] == " ".join(s["narration_excerpt"] for s in scenes)
+    assert scenes[0]["focus"] == {"lon": -10.7, "lat": 9.1, "span": 32.0} and scenes[0]["country"] == "Guinea"
+    assert scenes[1]["focus"]["span"] == 70.0 and scenes[4]["focus"]["span"] == 14.0
+    assert scenes[2]["arrows"] == [{"from": [-10.7, 9.1], "dest": [6.2, 4.8], "bend": 0.12}]
+    assert [l["text"] for l in scenes[2]["labels"]] == ["Mali"]  # unknown place "Atlantis" is dropped, not invented
+    assert scenes[-1]["source"] == "Source: Wikipedia"
+    publish = spec["publish"]
+    assert publish["title"].startswith("The River Niger") and "#Shorts" in publish["description"]
+    assert "##" not in publish["description"] and "#RiverNiger" in publish["description"]  # model hashtags are cleaned, not doubled
+    assert 'Facts from Wikipedia: "Niger River"' in publish["description"]
+    assert "River Niger" in publish["tags"] and len(mock.requests) == 1
+    assert mock.requests[0]["model"] == "openai/gpt-oss-120b" and mock.requests[0]["reasoning_effort"] == "low"
+    assert "niger river" in setup  # topic recorded so it is not repeated
+    assert result["scenes"][0]["title"] and result["source_url"].endswith("/Niger_River")
+
+
+@pytest.mark.anyio
+async def test_coordinates_come_from_wikipedia_never_from_the_model(setup):
+    draft = good_draft()
+    draft["sentences"][0]["lon"], draft["sentences"][0]["lat"] = 120.0, -45.0  # a model trying to supply its own
+    groq(draft)
+    scene = (await run())["spec"]["scene_plan"]["scenes"][0]
+    assert scene["focus"]["lon"] == -10.7 and scene["focus"]["lat"] == 9.1
+
+
+@pytest.mark.anyio
+async def test_invented_quote_is_rejected_then_corrected(setup):
+    bad = good_draft()
+    bad["sentences"][3]["source_quote"] = "The Niger is the longest river in all of Africa and the world"
+    mock = groq(bad, good_draft())
+    result = await run()
+    assert len(mock.requests) == 2
+    feedback = mock.requests[1]["messages"][-1]["content"]
+    assert "Sentence 4" in feedback and "word for word" in feedback
+    assert result["topic"] == "Niger River"
+
+
+@pytest.mark.anyio
+async def test_digits_in_narration_are_rejected(setup):
+    bad = good_draft()
+    bad["sentences"][0]["text"] = "The River Niger begins in the highlands of Guinea, only 240 kilometres from the Atlantic Ocean."
+    mock = groq(bad, good_draft())
+    await run()
+    assert "digits" in mock.requests[1]["messages"][-1]["content"]
+
+
+@pytest.mark.anyio
+async def test_gives_up_with_a_clear_message_after_two_bad_drafts(setup):
+    bad = good_draft()
+    bad["sentences"][1]["source_quote"] = "completely made up"
+    groq(bad, bad)
+    with pytest.raises(HTTPException) as caught:
+        await run()
+    assert caught.value.status_code == 502 and "fact checks" in caught.value.detail
+    assert not setup  # a failed topic is not marked used
+
+
+@pytest.mark.anyio
+async def test_fallback_model_is_used_when_the_main_one_is_rate_limited(setup):
+    mock = groq(httpx.Response(429, json={"error": "rate limit"}), good_draft())
+    await run()
+    assert [r["model"] for r in mock.requests] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+
+@pytest.mark.anyio
+async def test_missing_key_and_rejected_key_are_explained(setup, monkeypatch):
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    with pytest.raises(HTTPException) as caught:
+        await run()
+    assert caught.value.status_code == 424 and "GROQ_API_KEY" in caught.value.detail
+    monkeypatch.setattr(settings, "groq_api_key", "gsk-bad")
+    groq(httpx.Response(401, json={"error": "invalid"}))
+    with pytest.raises(HTTPException) as caught:
+        await run()
+    assert caught.value.status_code == 424 and "rejected" in caught.value.detail
+
+
+@pytest.mark.anyio
+async def test_scenes_that_cannot_be_placed_are_sent_back(setup, monkeypatch):
+    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(wiki_handler(titles_known={"Mali": (-2.0, 17.0)})))
+    mock = groq(good_draft(), good_draft())
+    with pytest.raises(HTTPException):
+        await run()
+    assert "Too few scenes" in mock.requests[1]["messages"][-1]["content"]
+
+
+@pytest.mark.anyio
+async def test_typed_topic_is_resolved_and_not_recorded(setup):
+    groq(good_draft())
+    result = await run("river niger")
+    assert result["topic"] == "Niger River" and not setup
+
+
+@pytest.mark.anyio
+async def test_topic_rotation_skips_used_topics_and_restarts_when_all_used(setup, monkeypatch):
+    monkeypatch.setattr(gen, "TOPICS", ["A", "B", "C"])
+    setup.update({"a", "b"})
+    assert await gen.next_topics(FakeSession(), 3) == ["C"]
+    setup.update({"c"})
+    assert sorted(await gen.next_topics(FakeSession(), 3)) == ["A", "B", "C"] and not setup
+
+
+@pytest.mark.anyio
+async def test_unusable_article_is_skipped_for_the_next_topic(setup, monkeypatch):
+    monkeypatch.setattr(gen, "TOPICS", ["Missing Page", "Niger River"])
+    monkeypatch.setattr(gen.random, "shuffle", lambda items: None)
+    groq(good_draft())
+    assert (await run())["topic"] == "Niger River"
+
+
+def test_generate_endpoint_returns_the_review_payload(setup, monkeypatch):
+    groq(good_draft())
+    app = FastAPI()
+    app.include_router(gen.router)
+
+    async def allowed(): return None
+    async def session(): yield FakeSession()
+
+    app.dependency_overrides[require_app_token] = allowed
+    app.dependency_overrides[get_session] = session
+    body = TestClient(app).post("/v1/engine2/generate", json={}).json()
+    assert set(body) >= {"topic", "narration", "scenes", "publish", "spec", "source_url", "warnings"}

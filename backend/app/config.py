@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     github_engine3_workflow: str = "engine3-worker.yml"
     github_engine3_ref: str = "feature/engine2-generator-app"
     engine2_cache_dir: str = "/tmp/syncral-engine2"
+    engine2_tick_token: str = ""
     # Engine 3 (stick studio): Gemini primary writer, Cerebras and Groq fallback.
     gemini_api_key: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
@@ -60,6 +61,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_model: str = "openai/gpt-oss-120b"
+    groq_fallback_model: str = "openai/gpt-oss-20b"
     engine3_handle: str = ""
     engine3_voice_dir: str = ""
     # Engine 3 voice provider: chatterbox (default), kokoro or piper.

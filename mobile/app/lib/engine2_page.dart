@@ -495,6 +495,41 @@ class _Engine2PageState extends State<Engine2Page> {
         child: Text(text, style: const TextStyle(color: Colors.white, height: 1.4)),
       );
 
+  Widget youtubeRow() {
+    final connected = channels.isNotEmpty;
+    final channel = connected
+        ? channels.firstWhere((c) => c['channel_id'].toString() == selectedChannel, orElse: () => channels.first)
+        : null;
+    final name = channel?['channel_title']?.toString() ?? channel?['channel_id']?.toString() ?? '';
+    final compact = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(0, 36),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: cardDecoration,
+      child: connected
+          ? Row(children: [
+              const Icon(Icons.link_rounded, size: 18, color: studioMuted),
+              const SizedBox(width: 8),
+              Expanded(child: Text(name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700))),
+              TextButton(onPressed: busy || connecting ? null : connectChannel, style: compact, child: Text(connecting ? 'Opening Google...' : 'Reconnect')),
+              TextButton(onPressed: busy ? null : disconnectChannel, style: compact, child: const Text('Disconnect')),
+            ])
+          : Row(children: [
+              const Expanded(child: Text('No YouTube channel connected.', style: TextStyle(color: studioMuted))),
+              TextButton.icon(
+                onPressed: connecting ? null : connectChannel,
+                style: compact,
+                icon: const Icon(Icons.account_circle_outlined, size: 18),
+                label: Text(connecting ? 'Opening Google...' : 'Connect YouTube'),
+              ),
+            ]),
+    );
+  }
+
   Widget composeCard() => Container(
         padding: const EdgeInsets.all(16),
         decoration: cardDecoration,
@@ -803,6 +838,7 @@ class _Engine2PageState extends State<Engine2Page> {
         ),
       ]),
       const Text('Documentary map renderer', style: TextStyle(color: studioMuted)),
+      youtubeRow(),
       const SizedBox(height: 16),
       if (controller != null && controller.value.isInitialized)
         reviewCard(controller)
