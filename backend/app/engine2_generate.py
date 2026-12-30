@@ -185,6 +185,7 @@ async def next_topics(session: AsyncSession, count: int = 3) -> list[str]:
 
 SYSTEM_PROMPT = (
     "You write narration for short vertical map documentaries in a 'did you know' style, about 40 seconds long. "
+    "The top on-screen headline is always a short curiosity hook, never a topic label or a Wikipedia section heading. "
     "You may use ONLY facts that are stated in the SOURCE text you are given. Never add facts from memory. "
     "Reply with one JSON object and nothing else."
 )
@@ -199,10 +200,11 @@ SOURCE (English Wikipedia article "{title}"):
 Write the film.
 Rules:
 - 6 to 8 sentences, 85 to 115 words in total. Plain spoken English. No markdown, no emojis, no digits: write every number as words, for example "two hundred and forty".
-- Sentence 1 opens with a surprising fact from the SOURCE (do not start with "Did you know"). The last sentence is a memorable closing line.
+- Sentence 1 must begin with a short, complete hook clause of at most 4 words that works alone as the first on-screen caption (for example: "This border shouldn't exist, yet..." or "Nobody agrees where it runs, but..."). That opening must be a bold contradiction, a mystery, or a short direct statement from the SOURCE. Never open with a date, a year, a slow setup, or a textbook introduction (bad: "In nineteen sixty-seven...", "Located in...", "The history of...", "Did you know"). Start with the surprise at once.
+- The last sentence must loop cleanly back to the opening line: echo its key words, answer its mystery or flip its contradiction so the video loops without a seam.
 - Every sentence must be true according to the SOURCE. For each sentence give "source_quote": an excerpt of 5 to 25 words copied EXACTLY from the SOURCE that supports it. Only the first and last sentence may use null, and only if they make no factual claim.
 - Each sentence becomes one map scene. "center" is the English Wikipedia article title of a real place named in the SOURCE that the scene is about (a town, river, lake, region, country). "scale" is one of: close, region, wide, global. "country" is the common English name of one country if the scene is mostly inside it, else null. "labels" is up to two Wikipedia article titles of places to label on the map. "arrow_from" and "arrow_to" are Wikipedia article titles of two places for a flow or journey, else null.
-- "title" is a heading of 2 to 4 words, at most 24 characters.
+- "title" is the top on-screen headline: a punchy curiosity hook of at most 7 words that opens a mystery, question or contradiction, like "Why this tiny border shouldn't exist". Never use a 2 to 3 word generic topic label or a Wikipedia section heading (bad: "Colonial Era", "Lock Expansion", "Population Count", "Modern Measurement", "World Heritage"). Do not end it with a period.
 - "youtube": "title" (at most 80 characters), "description" (two sentences, at most 300 characters), "hashtags" (3 to 5 words, no spaces, no # sign), "tags" (up to 8 short search terms).
 
 JSON shape:
@@ -272,8 +274,104 @@ async def call_groq(messages: list[dict]) -> dict:
 
 # --- Checking and building ----------------------------------------------------
 
+_STOPWORDS = frozenset({
+    "about", "after", "again", "against", "also", "among", "because", "been", "before", "being",
+    "between", "both", "could", "does", "doing", "down", "during", "each", "from", "further",
+    "have", "having", "here", "into", "itself", "just", "more", "most", "only", "other", "over",
+    "same", "should", "some", "such", "than", "that", "their", "them", "then", "there", "these",
+    "they", "this", "those", "through", "under", "until", "very", "were", "what", "when", "where",
+    "which", "while", "with", "would", "your",
+})
+_GENERIC_HEADLINES = frozenset({
+    "colonial era", "lock expansion", "population count", "modern measurement", "world heritage",
+    "history of", "geography of", "overview", "background", "early life", "climate", "economy",
+    "culture", "government", "tourism", "geology", "etymology", "location", "demographics",
+})
+_GENERIC_HEADLINE_START = re.compile(
+    r"^(?:history|geography|economy|culture|climate|government|tourism|geology|etymology|overview|"
+    r"background|location|demographics|colonial era|lock expansion|population count|modern measurement|"
+    r"world heritage)\b",
+    re.IGNORECASE,
+)
+_HOOK_WORDS = re.compile(
+    r"\b(?:why|how|what|who|where|when|which|secret|secrets|hidden|impossible|shouldn'?t|should not|"
+    r"doesn'?t|does not|never|only|actually|really|strange|weird|wrong|tiny|smallest|largest|longest|"
+    r"shortest|oldest|youngest|forgotten|vanished|last|first|no one|nobody|nothing|despite|but|yet|"
+    r"instead|away|trap|trapped|paradox|divided|stolen|missing|lost|myth|truth|real|lie|split|twist|warped|border|edge)\b",
+    re.IGNORECASE,
+)
+_DATE_OPENER = re.compile(
+    r"^(?:in|during|on|by|since|from|at)\s+(?:the\s+)?(?:year\s+|early\s+|late\s+|mid[- ]?)?"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+    r"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+    r"hundred|thousand|century|centuries)\b",
+    re.IGNORECASE,
+)
+_SLOW_OPENER = re.compile(
+    r"^(?:located|situated|the history of|the story of|this (?:is|article|video|film|short)|"
+    r"did you know|welcome|today|let's|let us|introduction)\b",
+    re.IGNORECASE,
+)
+_DIRECT_HOOK = re.compile(
+    r"\b(?:yet|but|however|only|never|not|no|without|instead|secret|hidden|impossible|tiny|strange|"
+    r"weird|wrong|away|forgotten|vanished|divided|trap|trapped|paradox|mystery|why|how|what|"
+    r"actually|really|still|despite|warped|twist|lie|lost|border|edge)\b",
+    re.IGNORECASE,
+)
+
+
+def _headline_words(title: str) -> list[str]:
+    return re.findall(r"[A-Za-z0-9'\u2019-]+", title)
+
+
+def headline_problems(title: object) -> list[str]:
+    """Reasons a scene headline reads like a label instead of a curiosity hook."""
+    if not isinstance(title, str) or not title.strip():
+        return ["needs an on-screen headline: a curiosity hook of at most 7 words."]
+    clean = " ".join(title.split()).strip()
+    words = _headline_words(clean)
+    problems: list[str] = []
+    if len(words) > 7:
+        problems.append(f'headline "{clean}" has {len(words)} words; the maximum is 7.')
+    if len(words) <= 3:
+        problems.append(f'headline "{clean}" is a short topic label; use a curiosity hook of 4 to 7 words.')
+    folded = clean.casefold().strip(" .!?")
+    if folded in _GENERIC_HEADLINES or _GENERIC_HEADLINE_START.match(folded):
+        problems.append(f'headline "{clean}" reads like a Wikipedia section title; replace it with a mystery or contradiction.')
+    if "?" not in clean and "!" not in clean and not _HOOK_WORDS.search(clean):
+        problems.append(f'headline "{clean}" is a flat label; open a mystery, question or contradiction.')
+    return problems
+
+
+def first_sentence_problem(text: str) -> str | None:
+    """Sentence 1 must hook at once: no date, slow setup or textbook intro."""
+    clean = " ".join(text.split())
+    if _DATE_OPENER.match(clean) or _SLOW_OPENER.match(clean):
+        return "opens with a date or a slow setup; start with a bold contradiction, mystery or direct statement."
+    words = clean.split()
+    if len(words) > 22:
+        return f"has {len(words)} words; open with a short, punchy sentence of 22 words or fewer."
+    if not (_DIRECT_HOOK.search(clean) or "?" in clean or "!" in clean or len(words) <= 14):
+        return "is a slow setup; make it a bold contradiction, a mystery or a short direct statement."
+    return None
+
+
+def _key_words(text: str) -> set[str]:
+    return {
+        word for word in re.findall(r"[a-z']+", text.casefold())
+        if len(word) >= 4 and word not in _STOPWORDS
+    }
+
+
+def loop_problem(first: str, last: str) -> str | None:
+    """The closing line must echo the opening so the Short loops cleanly."""
+    if not (_key_words(first) & _key_words(last)):
+        return "must loop back to the first sentence: reuse a key word or image from the opening line so the ending answers or flips the opening."
+    return None
+
+
 def check_draft(draft: dict, source_text: str) -> list[str]:
-    """Return a list of problems; an empty list means the draft passed the fact checks."""
+    """Return a list of problems; an empty list means the draft passed the checks."""
     problems: list[str] = []
     sentences = draft.get("sentences")
     if not isinstance(sentences, list) or not 5 <= len(sentences) <= 9:
@@ -292,6 +390,8 @@ def check_draft(draft: dict, source_text: str) -> list[str]:
             problems.append(f"Sentence {index} contains digits; write numbers as words.")
         if not 5 <= count <= 40:
             problems.append(f"Sentence {index} should be 5 to 40 words long.")
+        for reason in headline_problems(item.get("title")):
+            problems.append(f"Sentence {index} {reason}")
         quoted = item.get("source_quote")
         if quoted is None or (isinstance(quoted, str) and not quoted.strip()):
             unquoted += 1
@@ -303,6 +403,16 @@ def check_draft(draft: dict, source_text: str) -> list[str]:
         problems.append(f"The narration has {words} words; it must be 85 to 115.")
     if unquoted > 2:
         problems.append("Only the first and last sentence may have a null source_quote.")
+    first_text = sentences[0].get("text") if isinstance(sentences[0], dict) else None
+    last_text = sentences[-1].get("text") if isinstance(sentences[-1], dict) else None
+    if isinstance(first_text, str) and first_text.strip():
+        reason = first_sentence_problem(first_text)
+        if reason:
+            problems.append(f"Sentence 1 {reason}")
+    if isinstance(first_text, str) and isinstance(last_text, str) and first_text.strip() and last_text.strip():
+        reason = loop_problem(first_text, last_text)
+        if reason:
+            problems.append(f"Sentence {len(sentences)} {reason}")
     return problems
 
 
@@ -327,7 +437,10 @@ def _title_case_hashtag(word: str) -> str:
 
 def _publish_block(draft: dict, topic_title: str, source_title: str) -> dict:
     youtube = draft.get("youtube") if isinstance(draft.get("youtube"), dict) else {}
-    title = str(youtube.get("title") or "").strip()[:100] or f"{topic_title}: did you know?"
+    raw_title = str(youtube.get("title") or "").strip() or f"{topic_title}: did you know?"
+    raw_title = re.sub(r"\s*#Shorts\s*$", "", raw_title, flags=re.IGNORECASE).strip()
+    suffix = " #Shorts"
+    title = raw_title[:100 - len(suffix)].rstrip() + suffix if raw_title else f"{topic_title[:80]} #Shorts"
     summary = str(youtube.get("description") or "").strip()[:400]
     hashtags = []
     for tag in youtube.get("hashtags") or []:
@@ -337,6 +450,11 @@ def _publish_block(draft: dict, topic_title: str, source_title: str) -> dict:
     for required in ("#Shorts", "#Geography"):
         if required.lower() not in {h.lower() for h in hashtags}:
             hashtags.append(required)
+    for fallback in ("#Maps", "#DidYouKnow", "#BorderlineLore"):
+        if len(hashtags) >= 5:
+            break
+        if fallback.lower() not in {h.lower() for h in hashtags}:
+            hashtags.append(fallback)
     hashtags = hashtags[:6]
     description = "\n\n".join(part for part in (
         summary,
@@ -376,9 +494,10 @@ def build_spec(draft: dict, source: dict, places: dict[str, tuple[float, float, 
             focus["span"] = SCALES[scale]
             scene["focus"] = focus
             previous_focus = focus
-        title = str(item.get("title") or "").strip()
+        title = " ".join(str(item.get("title") or "").split()).rstrip(".")
         if title:
-            scene["title"] = title[:26].rsplit(" ", 1)[0] if len(title) > 26 else title
+            # Hook headlines run to 7 words; never cut them to 26 characters.
+            scene["title"] = title if len(title) <= 64 else title[:64].rsplit(" ", 1)[0]
         country = item.get("country")
         if isinstance(country, str) and country in _countries():
             scene["country"] = country

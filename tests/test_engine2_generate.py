@@ -29,7 +29,7 @@ PLACES = {
 
 
 def sentence(text, quote, center, **extra):
-    base = {"text": text, "source_quote": quote, "title": "Born by the sea", "center": center, "scale": "region",
+    base = {"text": text, "source_quote": quote, "title": "Why this river runs the wrong way", "center": center, "scale": "region",
             "country": None, "labels": [], "arrow_from": None, "arrow_to": None}
     base.update(extra)
     return base
@@ -41,14 +41,18 @@ def good_draft():
             sentence("The River Niger begins in the highlands of Guinea, only a short distance from the Atlantic Ocean.",
                      "The Niger's source is 240 km (150 mi) inland from the Atlantic Ocean", "Guinea Highlands", country="Guinea"),
             sentence("Yet instead of flowing to the sea, it sets off on a great arc through the heart of West Africa.",
-                     "taking a path first northeast and then southeast before reaching the Gulf of Guinea", "Niger River", scale="wide"),
+                     "taking a path first northeast and then southeast before reaching the Gulf of Guinea", "Niger River",
+                     scale="wide", title="It runs away from the ocean"),
             sentence("It crosses Mali, then Niger, then runs along the border with Benin and on through Nigeria.",
                      "It runs in a crescent through Mali, Niger, on the border with Benin and then through Nigeria", "Mali",
-                     country="Mali", arrow_from="Guinea Highlands", arrow_to="Niger Delta", labels=["Mali", "Atlantis"]),
+                     country="Mali", arrow_from="Guinea Highlands", arrow_to="Niger Delta", labels=["Mali", "Atlantis"],
+                     title="Three countries trap a giant river"),
             sentence("Along the way it becomes the third longest river in Africa, behind only the Nile and the Congo.",
-                     "The Niger is the third-longest river in Africa, exceeded only by the Nile and the Congo", "Niger", country="Niger"),
+                     "The Niger is the third-longest river in Africa, exceeded only by the Nile and the Congo", "Niger", country="Niger",
+                     title="Only the Nile and Congo beat it"),
             sentence("Finally it spreads out through a massive delta and reaches the Gulf of Guinea.",
-                     "discharging through a massive delta, the Niger Delta, into the Gulf of Guinea", "Niger Delta", scale="close"),
+                     "discharging through a massive delta, the Niger Delta, into the Gulf of Guinea", "Niger Delta", scale="close",
+                     title="Nothing prepares you for this delta"),
             sentence("A river born beside one ocean, that travelled thousands of kilometres to find it.", None, "Gulf of Guinea", scale="global"),
         ],
         "youtube": {"title": "The River Niger: Born Beside the Sea, It Runs Away", "description": "A river that starts close to the ocean takes a huge detour. Here is why.",
@@ -150,7 +154,8 @@ async def test_happy_path_builds_a_valid_placed_spec(setup):
     assert [l["text"] for l in scenes[2]["labels"]] == ["Mali"]  # unknown place "Atlantis" is dropped, not invented
     assert scenes[-1]["source"] == "Source: Wikipedia"
     publish = spec["publish"]
-    assert publish["title"].startswith("The River Niger") and "#Shorts" in publish["description"]
+    assert publish["title"].startswith("The River Niger") and publish["title"].endswith(" #Shorts") and len(publish["title"]) <= 100
+    assert "#Shorts" in publish["description"]
     assert "##" not in publish["description"] and "#RiverNiger" in publish["description"]  # model hashtags are cleaned, not doubled
     assert 'Facts from Wikipedia: "Niger River"' in publish["description"]
     assert "River Niger" in publish["tags"] and len(mock.requests) == 1
@@ -251,6 +256,57 @@ async def test_unusable_article_is_skipped_for_the_next_topic(setup, monkeypatch
     monkeypatch.setattr(gen.random, "shuffle", lambda items: None)
     groq(good_draft())
     assert (await run())["topic"] == "Niger River"
+
+
+def test_headline_validation_rejects_textbook_labels_and_long_titles():
+    assert gen.headline_problems("Colonial Era")
+    assert gen.headline_problems("Lock Expansion")
+    assert gen.headline_problems("Population Count")
+    assert gen.headline_problems("Modern Measurement")
+    assert gen.headline_problems("World Heritage")
+    assert gen.headline_problems("Why this border should be simple and normal")  # 8 words
+    assert not gen.headline_problems("Why this tiny border shouldn't exist")
+    assert not gen.headline_problems("What is hidden under this border?")
+
+
+@pytest.mark.anyio
+async def test_textbook_headline_is_rejected_then_regenerated(setup):
+    bad = good_draft()
+    bad["sentences"][1]["title"] = "Lock Expansion"
+    mock = groq(bad, good_draft())
+    result = await run()
+    assert len(mock.requests) == 2
+    feedback = mock.requests[1]["messages"][-1]["content"]
+    assert "Lock Expansion" in feedback and "Wikipedia section title" in feedback
+    assert result["scenes"][1]["title"] == "It runs away from the ocean"
+
+
+@pytest.mark.anyio
+async def test_long_hook_headline_is_kept_not_cut_at_26_chars(setup):
+    draft = good_draft()
+    draft["sentences"][0]["title"] = "Why this tiny border shouldn't exist"
+    groq(draft)
+    title = (await run())["spec"]["scene_plan"]["scenes"][0]["title"]
+    assert title == "Why this tiny border shouldn't exist" and len(title) > 26
+
+
+@pytest.mark.anyio
+async def test_date_opening_and_non_looping_close_are_rejected(setup):
+    bad = good_draft()
+    bad["sentences"][0]["text"] = "In nineteen sixty-seven the two countries drew a line through the mountains."
+    bad["sentences"][-1]["text"] = "And that is the end of the story for today."
+    mock = groq(bad, good_draft())
+    await run()
+    feedback = mock.requests[1]["messages"][-1]["content"]
+    assert "slow setup" in feedback and "loop back" in feedback
+
+
+def test_publish_block_keeps_shorts_rules():
+    publish = gen._publish_block(good_draft(), "Niger River", "Niger River")
+    assert len(publish["title"]) <= 100 and publish["title"].endswith(" #Shorts")
+    hashtags = [part for part in publish["description"].split() if part.startswith("#")]
+    assert 5 <= len(hashtags) <= 6
+    assert 'Facts from Wikipedia: "Niger River" (CC BY-SA 4.0).' in publish["description"]
 
 
 def test_generate_endpoint_returns_the_review_payload(setup, monkeypatch):
