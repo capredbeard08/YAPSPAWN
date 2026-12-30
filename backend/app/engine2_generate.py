@@ -45,6 +45,9 @@ USER_AGENT = "SyncralEngine2/1.0 (https://github.com/capredbeard08/YAPSPAWN; per
 SCALES = {"close": 14.0, "region": 32.0, "wide": 70.0, "global": 120.0}
 MAX_SOURCE_CHARS = 9000
 MIN_SOURCE_CHARS = 600
+MAX_HEADLINE_WORDS = 8
+MAX_WRITE_ATTEMPTS = 4  # first draft plus at least 3 repair rounds
+CANDIDATE_TOPICS = 6  # try at least this many topics when none was typed
 
 _WIKI_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests inject mocks
 _GROQ_TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -55,11 +58,73 @@ _sleep = asyncio.sleep
 
 # --- Small helpers ---------------------------------------------------------
 
+_THOUSAND_SEP = re.compile(r"(?<=\d)[,\u00a0\u202f\u2009](?=\d)")
+_UNIT_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+    "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+    "eighteen": 18, "nineteen": 19,
+}
+_TENS_WORDS = {
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+    "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_SCALE_WORDS = {"hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000}
+_NUMBER_WORDS = frozenset(_UNIT_WORDS) | frozenset(_TENS_WORDS) | frozenset(_SCALE_WORDS)
+
+
+def _parse_number_words(words: list[str]) -> int:
+    total = 0
+    current = 0
+    for word in words:
+        if word == "and":
+            continue
+        if word in _UNIT_WORDS:
+            current += _UNIT_WORDS[word]
+        elif word in _TENS_WORDS:
+            current += _TENS_WORDS[word]
+        elif word == "hundred":
+            current = (current or 1) * 100
+        elif word in _SCALE_WORDS:
+            total += (current or 1) * _SCALE_WORDS[word]
+            current = 0
+    return total + current
+
+
+def _words_to_digits(text: str) -> str:
+    """Turn runs of number words ("twenty-five thousand") into digits ("25000")."""
+    tokens = text.split()
+    out: list[str] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token not in _NUMBER_WORDS:
+            out.append(token)
+            index += 1
+            continue
+        end = index + 1
+        while end < len(tokens):
+            following = tokens[end]
+            if following in _NUMBER_WORDS:
+                end += 1
+            elif following == "and" and end + 1 < len(tokens) and tokens[end + 1] in _NUMBER_WORDS:
+                end += 1
+            else:
+                break
+        out.append(str(_parse_number_words(tokens[index:end])))
+        index = end
+    return " ".join(out)
+
+
 def _norm(text: str) -> str:
-    """Case, accent and punctuation-insensitive form used to compare quotes."""
+    """Case, accent, punctuation and number-insensitive form used to compare quotes."""
     text = unicodedata.normalize("NFKD", text)
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
-    return " ".join(re.sub(r"[^\w\s]", " ", text.casefold()).split())
+    text = _THOUSAND_SEP.sub("", text)  # "25,000" and "2,000" become "25000" and "2000"
+    clean = " ".join(re.sub(r"[^\w\s]", " ", text.casefold()).split())
+    # "twenty-five thousand" -> "25000", so it matches "25,000" or "25000" in the source.
+    # NFKD also turns "km²" into "km2", so the unit matches either spelling.
+    return _words_to_digits(clean)
 
 
 @lru_cache(maxsize=1)
@@ -211,7 +276,7 @@ Rules:
 - The last sentence must loop cleanly back to the opening line: echo its key words, answer its mystery or flip its contradiction so the video loops without a seam.
 - Every sentence must be true according to the SOURCE. For each sentence give "source_quote": an excerpt of 5 to 25 words copied EXACTLY from the SOURCE that supports it. Only the first and last sentence may use null, and only if they make no factual claim.
 - Each sentence becomes one map scene. "center" is the English Wikipedia article title of a real place named in the SOURCE that the scene is about (a town, river, lake, region, country). "scale" is one of: close, region, wide, global. "country" is the common English name of one country if the scene is mostly inside it, else null. "labels" is up to two Wikipedia article titles of places to label on the map. "arrow_from" and "arrow_to" are Wikipedia article titles of two places for a flow or journey, else null.
-- "title" is the top on-screen headline: a punchy curiosity hook of at most 7 words that opens a mystery, question or contradiction, like "Why this tiny border shouldn't exist". Never use a 2 to 3 word generic topic label or a Wikipedia section heading (bad: "Colonial Era", "Lock Expansion", "Population Count", "Modern Measurement", "World Heritage"). Do not end it with a period.
+- "title" is the top on-screen headline: a punchy curiosity hook of at most 8 words that opens a mystery, question or contradiction, like "Why this tiny border shouldn't exist". Never use a 2 to 3 word generic topic label or a Wikipedia section heading (bad: "Colonial Era", "Lock Expansion", "Population Count", "Modern Measurement", "World Heritage"). Do not end it with a period.
 - "youtube": "title" (at most 80 characters), "description" (two sentences, at most 300 characters), "hashtags" (3 to 5 words, no spaces, no # sign), "tags" (up to 8 short search terms).
 
 JSON shape:
@@ -504,14 +569,14 @@ def _headline_words(title: str) -> list[str]:
 def headline_problems(title: object) -> list[str]:
     """Reasons a scene headline reads like a label instead of a curiosity hook."""
     if not isinstance(title, str) or not title.strip():
-        return ["needs an on-screen headline: a curiosity hook of at most 7 words."]
+        return ["needs an on-screen headline: a curiosity hook of at most 8 words."]
     clean = " ".join(title.split()).strip()
     words = _headline_words(clean)
     problems: list[str] = []
-    if len(words) > 7:
-        problems.append(f'headline "{clean}" has {len(words)} words; the maximum is 7.')
+    if len(words) > MAX_HEADLINE_WORDS:
+        problems.append(f'headline "{clean}" has {len(words)} words; the maximum is {MAX_HEADLINE_WORDS}.')
     if len(words) <= 3:
-        problems.append(f'headline "{clean}" is a short topic label; use a curiosity hook of 4 to 7 words.')
+        problems.append(f'headline "{clean}" is a short topic label; use a curiosity hook of 4 to {MAX_HEADLINE_WORDS} words.')
     folded = clean.casefold().strip(" .!?")
     if folded in _GENERIC_HEADLINES or _GENERIC_HEADLINE_START.match(folded):
         problems.append(f'headline "{clean}" reads like a Wikipedia section title; replace it with a mystery or contradiction.')
@@ -593,6 +658,43 @@ def check_draft(draft: dict, source_text: str) -> list[str]:
     return problems
 
 
+_QUOTE_WORD = re.compile(r"[A-Za-z][\w'\u2019.-]*")
+_QUOTE_CONNECTORS = frozenset({"of", "the", "and", "on", "in", "at", "de", "la", "el"})
+_QUOTE_SKIP_STARTERS = frozenset({
+    "The", "A", "An", "In", "On", "At", "It", "This", "That", "These", "Those", "But", "And",
+    "Yet", "When", "While", "After", "Before", "From", "To", "By", "For", "With", "As", "Its",
+    "Their", "His", "Her", "Our", "Your", "There", "Then", "Now", "Today", "Only", "Even", "Most",
+    "Some", "Many", "No", "Not", "So", "If", "Because", "Despite", "Unlike", "Like", "Across", "Along",
+    "Around", "Between", "Through", "Under", "Over", "Near", "Inside", "Outside", "Having",
+})
+
+
+def _quote_place_names(quote: object) -> list[str]:
+    """Capitalised place-like names in a source_quote, in the order they appear."""
+    if not isinstance(quote, str):
+        return []
+    names: list[str] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        nonlocal current
+        while current and current[-1].casefold() in _QUOTE_CONNECTORS:
+            current.pop()
+        while current and current[0] in _QUOTE_SKIP_STARTERS:
+            current = current[1:]
+        if current:
+            names.append(" ".join(current))
+        current = []
+
+    for token in _QUOTE_WORD.findall(quote):
+        if token[0].isupper() or (current and token.casefold() in _QUOTE_CONNECTORS):
+            current.append(token)
+        else:
+            flush()
+    flush()
+    return names
+
+
 def _titles_in(draft: dict) -> set[str]:
     titles: set[str] = set()
     for item in draft.get("sentences", []):
@@ -655,7 +757,14 @@ def build_spec(draft: dict, source: dict, places: dict[str, tuple[float, float, 
     placed = 0
     for index, item in enumerate(sentences, start=1):
         center = places.get(_safe_wiki_title(item.get("center")) or "")
-        if center is None and source["point"] is not None and index == 1:
+        if center is None:
+            # Fall back to the first resolvable place named in the scene's own source_quote.
+            for name in _quote_place_names(item.get("source_quote")):
+                spot = places.get(name) or places.get(_safe_wiki_title(name) or "")
+                if spot is not None:
+                    center = spot
+                    break
+        if center is None and source["point"] is not None:
             center = (source["point"][0], source["point"][1], source["title"])
         if center is not None:
             focus = {"lon": round(center[0], 3), "lat": round(center[1], 3)}
@@ -673,7 +782,7 @@ def build_spec(draft: dict, source: dict, places: dict[str, tuple[float, float, 
             previous_focus = focus
         title = " ".join(str(item.get("title") or "").split()).rstrip(".")
         if title:
-            # Hook headlines run to 7 words; never cut them to 26 characters.
+            # Hook headlines run to 8 words; never cut them to 26 characters.
             scene["title"] = title if len(title) <= 64 else title[:64].rsplit(" ", 1)[0]
         country = item.get("country")
         if isinstance(country, str) and country in _countries():
@@ -717,12 +826,16 @@ def build_spec(draft: dict, source: dict, places: dict[str, tuple[float, float, 
 async def _write_film(client: httpx.AsyncClient, source: dict, topic_title: str) -> tuple[dict, list[str]]:
     messages = build_messages(topic_title, source)
     problems: list[str] = []
-    for round_number in range(2):
+    for round_number in range(MAX_WRITE_ATTEMPTS):
         draft = await call_writer(messages)
         problems = check_draft(draft, source["text"])
         warnings: list[str] = []
         if not problems:
-            places = await resolve_places(client, _titles_in(draft) | {source["title"]})
+            quote_names = {
+                name for item in draft.get("sentences", [])
+                for name in _quote_place_names(item.get("source_quote"))
+            }
+            places = await resolve_places(client, _titles_in(draft) | {source["title"]} | quote_names)
             spec, warnings, problems = build_spec(draft, source, places, topic_title)
             if not problems:
                 try:
@@ -734,7 +847,7 @@ async def _write_film(client: httpx.AsyncClient, source: dict, topic_title: str)
         logger.info("Engine 2 draft rejected (round %s): %s", round_number + 1, problems[:3])
         messages = messages + [
             {"role": "assistant", "content": json.dumps(draft, ensure_ascii=False)},
-            {"role": "user", "content": "That draft failed these checks:\n- " + "\n- ".join(problems[:6]) + "\nReturn the complete corrected JSON again."},
+            {"role": "user", "content": "That draft failed these checks:\n- " + "\n- ".join(problems) + "\nReturn the complete corrected JSON again."},
         ]
     raise ValueError("; ".join(problems[:3]))
 
@@ -745,7 +858,7 @@ async def generate(session: AsyncSession, requested: str | None) -> dict:
             candidates = [await find_article(client, requested)]
             await session.rollback()
         else:
-            candidates = await next_topics(session)
+            candidates = await next_topics(session, CANDIDATE_TOPICS)
         failures: list[str] = []
         for candidate in candidates:
             source = await fetch_source(client, candidate)

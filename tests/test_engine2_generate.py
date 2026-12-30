@@ -1,3 +1,4 @@
+import copy
 import json
 
 import httpx
@@ -70,7 +71,7 @@ class FakeSession:
     async def commit(self): pass
 
 
-def wiki_handler(source=SOURCE, titles_known=None):
+def wiki_handler(source=SOURCE, titles_known=None, point=(-10.0, 9.0)):
     known = titles_known if titles_known is not None else PLACES
 
     def handler(request):
@@ -78,10 +79,12 @@ def wiki_handler(source=SOURCE, titles_known=None):
         if q.get("action") == "opensearch":
             return httpx.Response(200, json=[q["search"], ["Niger River"], [], []])
         if "extracts" in q.get("prop", ""):
-            if q["titles"] == "Missing Page":
-                return httpx.Response(200, json={"query": {"pages": [{"title": "Missing Page", "missing": True}]}})
-            return httpx.Response(200, json={"query": {"redirects": [{"from": q["titles"], "to": "Niger River"}], "pages": [
-                {"pageid": 1, "title": "Niger River", "extract": source, "coordinates": [{"lat": 9.0, "lon": -10.0, "primary": True}]}]}})
+            if q["titles"].startswith("Missing"):
+                return httpx.Response(200, json={"query": {"pages": [{"title": q["titles"], "missing": True}]}})
+            page = {"pageid": 1, "title": "Niger River", "extract": source}
+            if point is not None:
+                page["coordinates"] = [{"lat": point[1], "lon": point[0], "primary": True}]
+            return httpx.Response(200, json={"query": {"redirects": [{"from": q["titles"], "to": "Niger River"}], "pages": [page]}})
         pages = []
         for title in q["titles"].split("|"):
             if title in known:
@@ -89,6 +92,29 @@ def wiki_handler(source=SOURCE, titles_known=None):
                 pages.append({"pageid": 2, "title": title, "coordinates": [{"lat": lat, "lon": lon, "primary": True}]})
             else:
                 pages.append({"title": title, "missing": True})
+        return httpx.Response(200, json={"query": {"pages": pages}})
+
+    return handler
+
+
+def topic_wiki_handler(title, source, places, point=None):
+    """A wiki mock for one article with its own source text and place coordinates."""
+    def handler(request):
+        q = dict(request.url.params)
+        if q.get("action") == "opensearch":
+            return httpx.Response(200, json=[q["search"], [title], [], []])
+        if "extracts" in q.get("prop", ""):
+            page = {"pageid": 1, "title": title, "extract": source}
+            if point is not None:
+                page["coordinates"] = [{"lat": point[1], "lon": point[0], "primary": True}]
+            return httpx.Response(200, json={"query": {"pages": [page]}})
+        pages = []
+        for name in q["titles"].split("|"):
+            if name in places:
+                lon, lat = places[name]
+                pages.append({"pageid": 2, "title": name, "coordinates": [{"lat": lat, "lon": lon, "primary": True}]})
+            else:
+                pages.append({"title": name, "missing": True})
         return httpx.Response(200, json={"query": {"pages": pages}})
 
     return handler
@@ -227,12 +253,13 @@ async def test_digits_in_narration_are_rejected(setup):
 
 
 @pytest.mark.anyio
-async def test_gives_up_with_a_clear_message_after_two_bad_drafts(setup):
+async def test_gives_up_with_a_clear_message_after_all_repair_rounds(setup):
     bad = good_draft()
     bad["sentences"][1]["source_quote"] = "completely made up"
-    groq(bad, bad)
+    mock = groq(bad, bad, bad, bad)
     with pytest.raises(HTTPException) as caught:
         await run()
+    assert len(mock.requests) == 4  # first draft plus three repair rounds
     assert caught.value.status_code == 502 and "fact checks" in caught.value.detail
     assert not setup  # a failed topic is not marked used
 
@@ -313,8 +340,10 @@ async def test_missing_key_and_rejected_key_are_explained(setup, monkeypatch):
 
 @pytest.mark.anyio
 async def test_scenes_that_cannot_be_placed_are_sent_back(setup, monkeypatch):
-    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(wiki_handler(titles_known={"Mali": (-2.0, 17.0)})))
-    mock = groq(good_draft(), good_draft())
+    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(
+        wiki_handler(titles_known={"Mali": (-2.0, 17.0)}, point=None)
+    ))
+    mock = groq(good_draft(), good_draft(), good_draft(), good_draft())
     with pytest.raises(HTTPException):
         await run()
     assert "Too few scenes" in mock.requests[1]["messages"][-1]["content"]
@@ -350,9 +379,15 @@ def test_headline_validation_rejects_textbook_labels_and_long_titles():
     assert gen.headline_problems("Population Count")
     assert gen.headline_problems("Modern Measurement")
     assert gen.headline_problems("World Heritage")
-    assert gen.headline_problems("Why this border should be simple and normal")  # 8 words
+    assert gen.headline_problems("Why this border should be simple and normal now")  # 9 words
+    assert gen.headline_problems("Defying expectations")  # 2-word label
+    assert gen.headline_problems("Four borders share a vanishing lake")  # flat label
     assert not gen.headline_problems("Why this tiny border shouldn't exist")
     assert not gen.headline_problems("What is hidden under this border?")
+    # 8-word questions are accepted now.
+    assert not gen.headline_problems("Why did this giant lake shrink so fast?")
+    assert not gen.headline_problems("How can a single island be so complex?")
+    assert not gen.headline_problems("Why is this small island so crowded?")
 
 
 @pytest.mark.anyio
@@ -407,3 +442,266 @@ def test_generate_endpoint_returns_the_review_payload(setup, monkeypatch):
     app.dependency_overrides[get_session] = session
     body = TestClient(app).post("/v1/engine2/generate", json={}).json()
     assert set(body) >= {"topic", "narration", "scenes", "publish", "spec", "source_url", "warnings"}
+
+
+def test_source_quote_matches_number_words_digits_and_km2():
+    source = "the open water area decreasing from 25,000 km\u00b2 in 1960 to just 2,000 km\u00b2 in the 1980s"
+    quote = "open water area decreasing from twenty-five thousand km2 in 1960 to just 2000 km2"
+    assert gen._norm(quote) in gen._norm(source)
+    assert gen._norm("two thousand km\u00b2") in gen._norm("2,000 km2")
+    draft = lake_chad_draft()
+    problems = gen.check_draft(draft, LAKE_CHAD_SOURCE)
+    assert not any("source_quote" in problem for problem in problems)
+
+
+@pytest.mark.anyio
+async def test_three_repair_rounds_are_given_before_giving_up(setup):
+    bad = good_draft()
+    bad["sentences"][3]["source_quote"] = "The Niger is the longest river in all of Africa and the world"
+    mock = groq(bad, bad, bad, good_draft())
+    result = await run()
+    assert len(mock.requests) == 4
+    for request in mock.requests[1:]:
+        feedback = request["messages"][-1]["content"]
+        assert "Sentence 4: the source_quote was not found word for word in the SOURCE" in feedback
+    assert result["topic"] == "Niger River"
+
+
+@pytest.mark.anyio
+async def test_unknown_center_falls_back_to_a_place_in_the_source_quote(setup):
+    draft = good_draft()
+    draft["sentences"][1]["center"] = "Unknown Region"
+    draft["sentences"][1]["source_quote"] = "taking a path first northeast and then southeast before reaching the Gulf of Guinea"
+    groq(draft)
+    scene = (await run())["spec"]["scene_plan"]["scenes"][1]
+    assert scene["focus"] == {"lon": 0.0, "lat": 3.0, "span": 70.0}
+
+
+@pytest.mark.anyio
+async def test_unknown_center_with_no_quote_place_falls_back_to_article_coordinates(setup):
+    draft = good_draft()
+    draft["sentences"][1]["center"] = "Unknown Region"
+    draft["sentences"][1]["source_quote"] = "but the river runs in a 4,180 km arc"
+    groq(draft)
+    scene = (await run())["spec"]["scene_plan"]["scenes"][1]
+    assert scene["focus"] == {"lon": -10.0, "lat": 9.0, "span": 70.0}
+
+
+@pytest.mark.anyio
+async def test_no_topic_tries_at_least_six_candidates(setup, monkeypatch):
+    seen = {}
+
+    async def fake_next(session, count=3):
+        seen["count"] = count
+        return [f"Missing {i}" for i in range(1, 6)] + ["Niger River"]
+
+    monkeypatch.setattr(gen, "next_topics", fake_next)
+    groq(good_draft())
+    result = await run()
+    assert seen["count"] >= 6
+    assert result["topic"] == "Niger River"
+
+
+LAKE_CHAD_SOURCE = (
+    "Lake Chad is a historically large, shallow, endorheic lake in Central Africa, which has varied in size over the centuries. "
+    "According to the Food and Agriculture Organization, the open water area decreasing from 25,000 km\u00b2 in 1960 to just 2,000 km\u00b2 in the 1980s. "
+    "The lake is fed by the Chari River and the Logone River, which bring water from the south. "
+    "Four countries share its basin: Chad, Cameroon, Niger and Nigeria. "
+    "The Sahel region surrounds the lake, and N'Djamena, the capital of Chad, lies near its shore. "
+    "The lake is very shallow, with an average depth of only about 1.5 metres. "
+    "Today the lake is a small remnant of its former size, and the shrinkage has caused tension among the countries that share it. "
+    "Fishermen and farmers depend on the lake, and its islands have been settled for centuries. "
+    "Some scientists say climate change and heavy water use have made the lake shrink further."
+)
+
+LAKE_CHAD_PLACES = {
+    "Lake Chad": (14.0, 13.0), "Chad": (15.0, 15.0), "Cameroon": (12.0, 6.0),
+    "Niger": (8.0, 17.0), "Nigeria": (8.0, 9.6), "Sahel": (10.0, 15.0),
+    "N'Djamena": (15.0, 12.0), "Chari River": (16.0, 10.0), "Logone River": (15.5, 9.0),
+}
+
+
+def lake_chad_draft():
+    return {
+        "sentences": [
+            sentence("This border shouldn't exist, yet four countries still share one vanishing lake.",
+                     "Four countries share its basin: Chad, Cameroon, Niger and Nigeria", "Lake Chad", country="Chad",
+                     title="Why do four countries share this vanishing lake"),
+            sentence("The open water area shrank from twenty-five thousand square kilometres in nineteen sixty to just two thousand.",
+                     "open water area decreasing from twenty-five thousand km2 in 1960 to just 2000 km2", "Lake Chad",
+                     country="Chad", title="Why did this giant lake shrink so fast?"),
+            sentence("The Chari River and the Logone River bring water from the south into the shallow basin.",
+                     "The lake is fed by the Chari River and the Logone River", "Chari River", country="Chad",
+                     title="What is hidden beneath the shallow water?"),
+            sentence("Four countries share its basin, and the Sahel region surrounds the lake on every side.",
+                     "Four countries share its basin: Chad, Cameroon, Niger and Nigeria", "Sahel",
+                     title="Who still depends on this shrinking lake?"),
+            sentence("The capital of Chad, N'Djamena, lies near the shore of this shallow lake.",
+                     "N'Djamena, the capital of Chad, lies near its shore", "N'Djamena", country="Chad",
+                     title="Why is a capital built beside this lake?"),
+            sentence("So four countries still share a vanishing lake, and its shrinkage causes tension.",
+                     "the shrinkage has caused tension among the countries that share it", "Lake Chad", scale="wide",
+                     title="Why does this vanishing lake still cause tension?"),
+        ],
+        "youtube": {"title": "Lake Chad: Four Countries, One Vanishing Lake",
+                    "description": "Four countries share a lake that keeps shrinking. Here is why the water is disappearing.",
+                    "hashtags": ["LakeChad", "Africa", "#maps"], "tags": ["Lake Chad", "Africa"]},
+    }
+
+
+@pytest.mark.anyio
+async def test_lake_chad_case_passes_end_to_end(setup, monkeypatch):
+    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(
+        topic_wiki_handler("Lake Chad", LAKE_CHAD_SOURCE, LAKE_CHAD_PLACES, point=(14.0, 13.0))
+    ))
+    bad = lake_chad_draft()
+    bad["sentences"][0]["title"] = "Four borders share a vanishing lake"
+    mock = groq(bad, lake_chad_draft())
+    result = await run("Lake Chad")
+    feedback = mock.requests[1]["messages"][-1]["content"]
+    assert "is a flat label" in feedback
+    assert result["topic"] == "Lake Chad"
+    validate_spec(result["spec"])
+    titles = [scene["title"] for scene in result["scenes"]]
+    assert titles[0] == "Why do four countries share this vanishing lake"
+    assert titles[1] == "Why did this giant lake shrink so fast?"
+
+
+SAHEL_SOURCE = (
+    "The Sahel is the ecoclimatic and biogeographic realm of transition in Africa between the Sahara to the north and the Sudanian savanna to the south. "
+    "Having a hot semi-arid climate, it stretches across the south-central latitudes of Northern Africa between the Atlantic Ocean and the Red Sea. "
+    "The name is derived from the Arabic word for coast or shore. "
+    "The Sahel covers parts of Senegal, Mauritania, Mali, Burkina Faso, Niger, Nigeria, Chad and Sudan. "
+    "The region is mostly flat and dry, with a short rainy season and long droughts. "
+    "Lake Chad lies in the Sahel and has shrunk sharply since the nineteen sixties. "
+    "The Niger River bends through the western Sahel near Timbuktu, and farmers there grow millet and sorghum. "
+    "The people of the Sahel have adapted to the dry climate with grazing herds and trade routes across the desert. "
+    "Some scientists warn that the Sahara is moving south into the Sahel and making the land drier."
+)
+
+SAHEL_PLACES = {
+    "Sahel": (10.0, 15.0), "Sahara": (10.0, 23.0), "Lake Chad": (14.0, 13.0),
+    "Niger River": (-3.0, 14.0), "Timbuktu": (-3.0, 16.8), "Mali": (-2.0, 17.0),
+    "Niger": (8.0, 17.0), "Chad": (15.0, 15.0),
+}
+
+
+def sahel_draft():
+    return {
+        "sentences": [
+            sentence("This dry strip of Africa shouldn't exist, yet it stretches from the Atlantic to the Red Sea.",
+                     "stretches across the south-central latitudes of Northern Africa between the Atlantic Ocean and the Red Sea",
+                     "Sahel", scale="wide", title="Why does this dry strip stretch across Africa"),
+            sentence("The name Sahel comes from the Arabic word for coast or shore.",
+                     "The name is derived from the Arabic word for coast or shore", "Sahel",
+                     title="What does the name Sahel really mean?"),
+            sentence("Lake Chad lies inside this dry region and has shrunk sharply since the sixties.",
+                     "Lake Chad lies in the Sahel and has shrunk sharply since the nineteen sixties", "Sahelian Steppe",
+                     title="Why did this giant lake shrink so fast?"),
+            sentence("The Niger River bends through the western Sahel near the old city of Timbuktu.",
+                     "The Niger River bends through the western Sahel near Timbuktu", "Niger River", country="Mali",
+                     title="Which river bends through this dry land?"),
+            sentence("Farmers there grow millet and sorghum, and herders move their animals across the desert.",
+                     "farmers there grow millet and sorghum", "Timbuktu", country="Mali",
+                     title="How do people farm such dry ground?"),
+            sentence("So this dry strip of Africa still stretches from the ocean to the Red Sea.",
+                     "it stretches across the south-central latitudes of Northern Africa between the Atlantic Ocean and the Red Sea",
+                     "Sahel", scale="wide", title="How does this dry strip still shape Africa?"),
+        ],
+        "youtube": {"title": "The Sahel: Why This Dry Strip Is So Important",
+                    "description": "A dry strip of Africa sits between the Sahara and the savanna. Here is how people live there.",
+                    "hashtags": ["Sahel", "Africa", "#maps"], "tags": ["Sahel", "Africa"]},
+    }
+
+
+@pytest.mark.anyio
+async def test_sahel_case_recovers_with_quote_place_fallback(setup, monkeypatch):
+    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(
+        topic_wiki_handler("Sahel", SAHEL_SOURCE, SAHEL_PLACES, point=None)
+    ))
+    bad = copy.deepcopy(sahel_draft())
+    flat_quote = "The region is mostly flat and dry, with a short rainy season and long droughts"
+    for index, item in enumerate(bad["sentences"], start=1):
+        item["center"] = f"Unknown Place {index}"
+        item["labels"], item["arrow_from"], item["arrow_to"] = [], None, None
+        if index == 2:
+            item["source_quote"] = "The name is derived from the Arabic word for coast or shore"
+        elif index == 5:
+            item["source_quote"] = "farmers there grow millet and sorghum"
+        else:
+            item["source_quote"] = flat_quote
+    mock = groq(bad, sahel_draft())
+    result = await run("Sahel")
+    feedback = mock.requests[1]["messages"][-1]["content"]
+    assert "Too few scenes could be placed on the map" in feedback
+    assert result["topic"] == "Sahel"
+    validate_spec(result["spec"])
+    scenes = result["spec"]["scene_plan"]["scenes"]
+    # Scene 3 names an unknown center, so it falls back to Lake Chad from its own quote.
+    assert scenes[2]["focus"] == {"lon": 14.0, "lat": 13.0, "span": 32.0}
+    assert all("focus" in scene for scene in scenes)
+
+
+SRI_LANKA_SOURCE = (
+    "Sri Lanka, historically known as Ceylon, is an island country in South Asia. "
+    "It lies in the Indian Ocean, southwest of the Bay of Bengal, and is separated from the Indian peninsula by the Gulf of Mannar and the Palk Strait. "
+    "Sri Lanka has a population of about twenty-two million people and is one of the most densely populated countries in Asia. "
+    "The island is home to many religions, languages and ethnic groups, including Sinhalese, Tamils and Muslims. "
+    "The capital is Sri Jayawardenepura Kotte, and the largest city is Colombo. "
+    "The central highlands are cooler and wetter than the coastal plains, and they grow tea. "
+    "Kandy is a major city in the central hills, and the ancient rock fortress of Sigiriya draws many visitors. "
+    "The island has a long history of trade, colonial rule by Portugal, the Netherlands and Britain, and independence in nineteen forty-eight."
+)
+
+SRI_LANKA_PLACES = {
+    "Sri Lanka": (80.7, 7.8), "Indian Ocean": (80.0, 5.0), "India": (78.0, 22.0),
+    "Palk Strait": (79.8, 9.3), "Colombo": (79.86, 6.93), "Kandy": (80.63, 7.29),
+    "Sigiriya": (80.75, 7.95), "Bay of Bengal": (88.0, 15.0),
+}
+
+
+def sri_lanka_draft():
+    return {
+        "sentences": [
+            sentence("This small island shouldn't hold so many different peoples, yet it does.",
+                     "The island is home to many religions, languages and ethnic groups, including Sinhalese, Tamils and Muslims",
+                     "Sri Lanka", country="Sri Lanka", scale="close", title="Why is this small island so crowded?"),
+            sentence("It holds about twenty-two million people, which makes it one of the most crowded countries in Asia.",
+                     "Sri Lanka has a population of about twenty-two million people and is one of the most densely populated countries in Asia",
+                     "Sri Lanka", country="Sri Lanka", title="How can a single island be so complex?"),
+            sentence("The Palk Strait separates the island from the Indian peninsula to the north.",
+                     "separated from the Indian peninsula by the Gulf of Mannar and the Palk Strait", "Palk Strait",
+                     country="Sri Lanka", title="What separates this island from India?"),
+            sentence("The largest city is Colombo, while the capital is Sri Jayawardenepura Kotte.",
+                     "The capital is Sri Jayawardenepura Kotte, and the largest city is Colombo", "Colombo",
+                     country="Sri Lanka", title="Why is the biggest city not the capital?"),
+            sentence("In the central hills, Kandy sits in cooler country where tea grows on the green slopes.",
+                     "The central highlands are cooler and wetter than the coastal plains, and they grow tea", "Kandy",
+                     country="Sri Lanka", title="Where does tea grow in the cool hills?"),
+            sentence("So this small island still holds many peoples and deep differences across its hills.",
+                     "The island is home to many religions, languages and ethnic groups, including Sinhalese, Tamils and Muslims",
+                     "Kandy", country="Sri Lanka", scale="wide", title="Why does this small island still surprise us?"),
+        ],
+        "youtube": {"title": "Sri Lanka: Why This Small Island Is So Complex",
+                    "description": "A small island holds many peoples, languages and religions. Here is how that happened.",
+                    "hashtags": ["SriLanka", "Asia", "#maps"], "tags": ["Sri Lanka", "Asia"]},
+    }
+
+
+@pytest.mark.anyio
+async def test_sri_lanka_case_passes_end_to_end(setup, monkeypatch):
+    monkeypatch.setattr(gen, "_WIKI_TRANSPORT", httpx.MockTransport(
+        topic_wiki_handler("Sri Lanka", SRI_LANKA_SOURCE, SRI_LANKA_PLACES, point=(80.7, 7.8))
+    ))
+    bad = sri_lanka_draft()
+    bad["sentences"][5]["title"] = "Defying expectations"
+    mock = groq(bad, sri_lanka_draft())
+    result = await run("Sri Lanka")
+    feedback = mock.requests[1]["messages"][-1]["content"]
+    assert "Defying expectations" in feedback
+    assert "short topic label" in feedback and "flat label" in feedback
+    assert result["topic"] == "Sri Lanka"
+    validate_spec(result["spec"])
+    titles = [scene["title"] for scene in result["scenes"]]
+    assert titles[1] == "How can a single island be so complex?"  # 8-word question accepted
+    assert titles[5] == "Why does this small island still surprise us?"
