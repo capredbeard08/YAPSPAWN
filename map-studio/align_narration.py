@@ -1,7 +1,11 @@
 import json
+import sys
 from pathlib import Path
 import soundfile as sf
 import whisper
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from caption_chunks import build_captions
 
 audio, sr = sf.read("narration.wav")
 duration = len(audio) / sr
@@ -21,17 +25,15 @@ for segment in result.get("segments", []):
 if not words:
     raise RuntimeError("No timestamped words returned by speech alignment")
 
-captions, group = [], []
-for word in words:
-    group.append(word)
-    terminal = word["word"].endswith((".", "?", "!"))
-    if len(group) >= 4 or (len(group) >= 2 and terminal):
-        captions.append([group[0]["start"], group[-1]["end"], " ".join(x["word"] for x in group)])
-        group = []
-if group:
-    captions.append([group[0]["start"], group[-1]["end"], " ".join(x["word"] for x in group)])
+# Clause-aware 2 to 4 word cues. The first cue always starts at 0.0 with a
+# complete opening thought; each cue carries its keyword index for highlighting.
+captions = build_captions(words, duration)
+if not captions:
+    raise RuntimeError("No caption cues were created from the aligned words")
 
-final_duration = round(duration + 1.2, 3)
+# Tight ending: only a tiny tail for the audio fade, no 1.2s dead-air hold.
+final_duration = round(duration + 0.12, 3)
+captions[-1][1] = final_duration
 spec_path = Path("film-spec.json")
 base_duration = 31.0
 if spec_path.exists():
@@ -65,3 +67,4 @@ print("AUDIO_SECONDS=%.3f" % duration)
 print("VIDEO_SECONDS=%.3f" % final_duration)
 print("WORD_TIMESTAMPS=%d" % len(words))
 print("CAPTION_CUES=%d" % len(captions))
+print("FIRST_CAPTION=%s" % json.dumps(captions[0]))

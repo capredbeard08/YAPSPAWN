@@ -121,17 +121,23 @@
         "captionWords": {
           "type": "integer",
           "minimum": 2,
-          "maximum": 6
+          "maximum": 4
         },
         "captionY": {
           "type": "number",
-          "minimum": 0,
-          "maximum": 1
+          "minimum": 0.58,
+          "maximum": 0.72
         },
         "captionSize": {
           "type": "number",
           "minimum": 20,
           "maximum": 100
+        },
+        "captionAccent": {
+          "type": "string"
+        },
+        "accent": {
+          "type": "string"
         }
       }
     }

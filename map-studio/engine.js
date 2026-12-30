@@ -67,11 +67,16 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
   function camAt(t) {
     // the camera never rests: a slow deterministic drift on top of the keyframes
     const span = camState.span;
+    // Opening punch: an extra fast zoom-in and tilt during the first 1.35s
+    // so frame 1 is never a flat, zoomed-out satellite plate.
+    const openEase = 1 - Math.pow(1 - clamp(t / 1.35), 3);
+    const openKick = 1 + .10 * (1 - openEase);
+    const openTilt = (F.openRot ?? -2.0) * (1 - openEase);
     return {
       lon: camState.lon + span * .004 * Math.sin(t * .31),
       lat: camState.lat + span * .003 * Math.sin(t * .23 + 1.3),
-      span: span * (1 + .014 * Math.sin(t * .19 + .5)),
-      rot: (camState.rot + .35 * Math.sin(t * .17)) * Math.PI / 180,
+      span: span * openKick * (1 + .014 * Math.sin(t * .19 + .5)),
+      rot: (camState.rot + .35 * Math.sin(t * .17) + openTilt) * Math.PI / 180,
     };
   }
   let C = null;
@@ -279,7 +284,7 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
     }
     g.restore();
   }
-  function drawBorders(progress = 1) {
+  function drawBorders(progress = 1, t = 0) {
     if (!borderPath) return;
     const p = clamp(progress);
     if (p <= 0) return;
@@ -300,6 +305,39 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
       g.lineWidth = 0.85 / k; g.strokeStyle = `rgba(236,246,250,${.34 * alpha})`; g.stroke(borderPath);
       g.restore();
     }
+    g.restore();
+    // Opening border/path highlight: a glowing accent line sweeps along the
+    // borders and fades during the first two seconds.
+    const open = clamp((t + .12) / 1.9);
+    if (open > 0 && open < 1) {
+      const accent = F.accent || '#2dd4ff';
+      g.save();
+      worldTransform();
+      g.beginPath();
+      g.rect(C.lon - halfLon * 1.15, -90, Math.max(1e-4, halfLon * 2.3 * Math.min(1, open + .12)), 180);
+      g.clip();
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      g.globalAlpha = .92 * (1 - open * .55);
+      g.shadowColor = accent; g.shadowBlur = 14;
+      g.strokeStyle = accent;
+      for (const o of wraps) {
+        g.save(); g.translate(o, 0);
+        g.lineWidth = 2.4 / k; g.stroke(borderPath);
+        g.restore();
+      }
+      g.restore();
+    }
+  }
+  function drawOpeningPulse(t) {
+    if (t > 2.2) return;
+    const u = clamp(t / 2.2), [x, y] = P(C.lon, C.lat), accent = F.accent || '#2dd4ff';
+    // Visible on frame 1 and expands outward over the first two seconds.
+    g.save();
+    g.globalAlpha = (1 - u) * .9; g.strokeStyle = accent; g.lineWidth = 5 * S;
+    g.shadowColor = accent; g.shadowBlur = 18;
+    g.beginPath(); g.arc(x, y, (40 + 170 * u) * S, 0, Math.PI * 2); g.stroke();
+    g.globalAlpha = .85; g.fillStyle = accent;
+    g.beginPath(); g.arc(x, y, 8 * S, 0, Math.PI * 2); g.fill();
     g.restore();
   }
 
@@ -330,6 +368,31 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
     g.lineWidth = Math.max(2, size * .11); g.strokeStyle = 'rgba(2,10,16,.72)'; g.strokeText(txt, x, y);
     g.shadowBlur = 0; g.shadowOffsetY = 0; g.shadowColor = 'transparent';
     g.fillStyle = o.color || '#fff'; g.fillText(txt, x, y);
+  }
+  function wrapTextLines(text, maxWidth) {
+    const words = String(text).split(/\s+/).filter(Boolean), lines = [];
+    let line = '';
+    for (const word of words) {
+      const test = line ? line + ' ' + word : word;
+      if (!line || g.measureText(test).width <= maxWidth) line = test;
+      else { lines.push(line); line = word; }
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+  function drawTitleText(txt, x, y, baseSize, o) {
+    const maxWidth = W * .86;
+    let size = baseSize, lines = [];
+    for (let i = 0; i < 9; i++) {
+      g.font = `${o.weight || 900} ${size}px ${FONT}`;
+      lines = wrapTextLines(txt, maxWidth);
+      const widest = Math.max(0, ...lines.map(line => g.measureText(line).width));
+      if (lines.length <= 3 && widest <= maxWidth) break;
+      if (size <= baseSize * .5) break;
+      size *= .9;
+    }
+    const lineH = size * 1.06, startY = y - (lines.length - 1) * lineH / 2;
+    lines.forEach((line, index) => glowText(line, x, startY + index * lineH, size, o));
   }
   function roundRectPath(x, y, w, h, r) {
     if (g.roundRect) { g.beginPath(); g.roundRect(x, y, w, h, r); return; }
@@ -379,15 +442,21 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
   }
 
   // graticule and borders draw on at the start of the film
-  timeline.fromTo(drawOn, { grat: 0 }, { grat: 1, duration: Math.min(1.6, DURATION * .25), ease: 'filmDraw' }, 0);
-  timeline.fromTo(drawOn, { border: 0 }, { border: 1, duration: Math.min(2.0, DURATION * .3), ease: 'filmDraw' }, 0.15);
+  timeline.fromTo(drawOn, { grat: 0 }, { grat: 1, duration: Math.min(1.3, DURATION * .22), ease: 'filmDraw' }, 0);
+  timeline.fromTo(drawOn, { border: 0 }, { border: 1, duration: Math.min(1.6, DURATION * .24), ease: 'filmDraw' }, 0);
 
   F.layers.forEach((L, index) => {
     const st = layerStates[index];
     const inT = Math.max(0, L.in || 0);
     const outT = L.out;
     const fadeIn = (L.type === 'icon' || L.type === 'title') ? 0.18 : 0.35;
-    timeline.fromTo(st, { alpha: 0 }, { alpha: 1, duration: fadeIn, ease: 'filmReveal' }, inT);
+    const instantLayer = L.type === 'title' && inT <= 0.001;
+    if (instantLayer) {
+      // The opening headline must be visible on frame 1.
+      st.alpha = 1;
+    } else {
+      timeline.fromTo(st, { alpha: 0 }, { alpha: 1, duration: fadeIn, ease: 'filmReveal' }, inT);
+    }
     if (outT !== undefined) timeline.to(st, { alpha: 0, duration: 0.35, ease: 'power1.in' }, Math.max(inT, outT));
 
     const scheduleGenericMove = () => {
@@ -408,15 +477,17 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
       dom.textContent = L.text;
       domHost.appendChild(dom);
       st.textDom = dom;
-      const dur = clamp(0.32 + L.text.length * 0.018, 0.45, 0.85);
-      // One fixed placeholder character keeps ScrambleText independent of Math.random state:
-      // the reveal is a pure function of time and identical on every page and run.
-      timeline.to(dom, {
-        duration: dur,
-        scrambleText: { text: L.text, speed: 1e-9, revealDelay: 0.06, chars: '·', tweenLength: false },
-        ease: 'none',
-      }, inT);
-      timeline.fromTo(st, { pop: 0.78 }, { pop: 1, duration: 0.5, ease: 'back.out(2.4)' }, inT);
+      // The opening hook is readable on frame 1: no scramble dots at t=0.
+      const instant = inT <= 0.001 || L.instant;
+      if (!instant) {
+        const dur = clamp(0.24 + L.text.length * 0.014, 0.32, 0.6);
+        timeline.to(dom, {
+          duration: dur,
+          scrambleText: { text: L.text, speed: 1e-9, revealDelay: 0, chars: '·', tweenLength: false },
+          ease: 'none',
+        }, inT);
+      }
+      timeline.fromTo(st, { pop: instant ? 0.94 : 0.84 }, { pop: 1, duration: 0.36, ease: 'back.out(2.4)' }, inT);
     } else if (L.type === 'icon') {
       timeline.fromTo(st, { pop: 0 }, { pop: 1, duration: 0.5, ease: 'iconPop' }, inT);
       scheduleGenericMove();
@@ -620,12 +691,12 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
       }
       g.restore();
     },
-    title(L, st, t) {                                      // big glowing word: on the map (lon/lat) or on screen (x,y in 0..1)
+    title(L, st, t) {                                      // hook headline: wraps and fits to the frame, on the map or on screen
       const [x, y] = L.lon !== undefined ? P(L.lon, L.lat) : [(L.x ?? .5) * W, (L.y ?? .4) * H], p = clamp(st.pop);
       const txt = st.textDom ? st.textDom.textContent : L.text;
       if (!txt || st.alpha <= 0) return;
-      g.save(); g.globalAlpha = st.alpha; g.translate(x, y); g.scale(.8 + .2 * p, .8 + .2 * p);
-      glowText(txt, 0, 0, (L.size || 96) * S, { weight: 900, glow: L.glow || '#2a6bff', color: L.color }); g.restore();
+      g.save(); g.globalAlpha = st.alpha; g.translate(x, y); g.scale(.86 + .14 * p, .86 + .14 * p);
+      drawTitleText(txt, 0, 0, (L.size || 96) * S, { weight: 900, glow: L.glow || '#2a6bff', color: L.color }); g.restore();
     },
     counter(L, st, t) {                                    // number that counts up, with optional small words either side
       const u = clamp(st.count), v = lerp(L.from || 0, L.value, u), num = v.toLocaleString('en-US', { minimumFractionDigits: L.decimals || 0, maximumFractionDigits: L.decimals || 0 });
@@ -642,13 +713,134 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
     source(L, st, t) { g.save(); g.globalAlpha = .75 * st.alpha; glowText(L.text, W / 2, H * .945, 28 * S, { weight: 600 }); g.restore(); },
   };
 
-  /* ---------- captions: sentences are cut into 2-3 word chunks ---------- */
+  /* ---------- captions: clause-aware 2-4 word cues with one accent keyword ---------- */
+  const CAP_STOP = new Set(['a','an','and','are','as','at','be','but','by','for','from','has','have','he','her','his','in','into','is','it','its','of','on','or','she','so','that','the','their','them','then','there','these','they','this','those','to','was','were','with','you','your','not','no','only','very','just','than','when','what','which','who','will','would','can','could','about','over','more']);
+  const CAP_BREAK = new Set(['and','but','or','so','because','which','that','when','while','if','though','although','as','then','yet','for','where','who','after','before','until','since']);
+  const CAP_WEAK_END = new Set(['the','a','an','of','to','in','on','at','by','for','from','with','and','or','but','that','this','its','his','her','their','was','were','is','are','been','being','has','had','have','will','would','can','could','should','since','during','as','than','into','over','under','about','whose','which','while','when']);
+  const capBare = w => String(w).replace(/[^\w'-]/g, '').replace(/^['-]+|['-]+$/g, '').toLowerCase();
+  const capDisplay = w => {
+    const word = String(w).trim().replace(/^["“”‘’]+/, '').replace(/^[,;:—–]+/, '').replace(/[,;:—–]+$/, '').trim();
+    return /\w/.test(word) ? word : '';
+  };
+  function pickAccent(words) {
+    let best = 0, bestScore = -100;
+    words.forEach((word, index) => {
+      const bare = capBare(word);
+      if (!bare) return;
+      let score = bare.length;
+      if (/\d/.test(bare)) score += 4;
+      if (CAP_STOP.has(bare)) score -= 8;
+      if (score > bestScore) { best = index; bestScore = score; }
+    });
+    return best;
+  }
+  const CAP_GOOD_START = new Set([...CAP_BREAK, 'on','in','at','for','from','with','by','of','to','into','over','under','about','after','before','between','through','upon','across','along','around','without','within','near','beside','behind','during']);
+  function splitClause(clause) {
+    // Split one long clause into 2-4 word phrases at the cleanest boundary.
+    if (clause.length <= 4) return [clause];
+    let bestK = null, bestScore = -1e9;
+    const upper = Math.min(4, clause.length - 2);
+    for (let k = 2; k <= upper; k++) {
+      const previous = clause[k - 1], following = clause[k];
+      let score = -Math.abs(k - 3) * 0.4;
+      if (previous.terminal || previous.clause) score += 4;
+      if (CAP_WEAK_END.has(capBare(previous.disp))) score -= 5;
+      if (CAP_GOOD_START.has(capBare(following.disp))) score += 3;
+      if (score > bestScore) { bestK = k; bestScore = score; }
+    }
+    if (bestK === null) bestK = Math.min(4, clause.length - 1);
+    return splitClause(clause.slice(0, bestK)).concat(splitClause(clause.slice(bestK)));
+  }
+  function clauseChunks(text) {
+    // Fallback for old three-field cues: split at clause and phrase boundaries
+    // into 2-4 words so no cue starts with a comma, an orphan number or a fragment.
+    const tokens = String(text).trim().split(/\s+/).filter(Boolean).map(raw => ({
+      raw, disp: capDisplay(raw),
+      terminal: /[.!?…]["'”’)\]]*$/.test(raw),
+      clause: /[,;:—–]$/.test(raw.replace(/["'”’)\]]+$/, '')),
+    })).filter(token => token.disp);
+    const clauses = [];
+    let current = [];
+    for (const token of tokens) {
+      if (current.length >= 2 && CAP_BREAK.has(capBare(token.disp))) { clauses.push(current); current = []; }
+      current.push(token);
+      if ((token.terminal || token.clause) && current.length >= 2) { clauses.push(current); current = []; }
+    }
+    if (current.length) clauses.push(current);
+    const merged = [];
+    for (const clause of clauses) {
+      if (clause.length === 1 && merged.length) {
+        const prev = merged[merged.length - 1];
+        if (prev.length < 4) prev.push(...clause);
+        else { const moved = prev.pop(); merged.push([moved, ...clause]); }
+      } else merged.push(clause.slice());
+    }
+    if (merged.length > 1 && merged[0].length === 1 && merged[1].length <= 3) merged[0].push(...merged.splice(1, 1)[0]);
+    const out = [];
+    for (const clause of merged) {
+      for (const cue of splitClause(clause)) {
+        const words = cue.map(token => token.disp);
+        out.push({ words, text: words.join(' '), accent: pickAccent(words) });
+      }
+    }
+    return out;
+  }
   const caps = [];
-  for (const [t0, t1, text] of window.CAPTION_DATA || F.captions || []) {
-    const words = text.split(/\s+/), n = F.captionWords || 3, chunks = [];
-    for (let i = 0; i < words.length; i += n) chunks.push(words.slice(i, i + n));
-    if (chunks.length > 1 && chunks[chunks.length - 1].length === 1) chunks[chunks.length - 2].push(...chunks.pop());
-    let w = 0; for (const c of chunks) { caps.push([t0 + (t1 - t0) * w / words.length, t0 + (t1 - t0) * (w + c.length) / words.length, c.join(' ')]); w += c.length; }
+  for (const cue of window.CAPTION_DATA || F.captions || []) {
+    const t0 = Number(cue[0]), t1 = Math.max(t0 + 0.05, Number(cue[1])), text = String(cue[2] || '').trim();
+    if (!text) continue;
+    const words = text.split(/\s+/).filter(Boolean);
+    let parts;
+    if (words.length >= 2 && words.length <= 4) {
+      // align_narration.py already split this cue at a clause boundary and gave its keyword.
+      parts = [{ words, text, accent: Number.isInteger(cue[3]) ? cue[3] : pickAccent(words) }];
+    } else {
+      parts = clauseChunks(text);
+    }
+    const total = words.length || 1;
+    let used = 0;
+    for (const part of parts) {
+      const count = part.words.length;
+      const start = t0 + (t1 - t0) * used / total;
+      used += count;
+      const end = t0 + (t1 - t0) * used / total;
+      caps.push([start, end, part.text, part.accent]);
+    }
+  }
+  // Frame 1 always shows a caption: the first cue starts at 0.0.
+  if (caps.length) caps[0][0] = 0;
+  function drawCaption(c, t) {
+    const words = c[2].split(/\s+/).filter(Boolean);
+    if (!words.length) return;
+    const accentIndex = Number.isInteger(c[3]) ? c[3] : pickAccent(words);
+    const accent = F.captionAccent || '#ffd23f';
+    // Keep captions inside the safe vertical band above the Shorts bottom UI.
+    const cy = H * clamp(F.captionY ?? .68, .58, .72);
+    let size = (F.captionSize || 54) * S;
+    const gap = () => size * .26;
+    g.font = `700 ${size}px ${FONT}`;
+    let widths = words.map(w => g.measureText(w).width);
+    let totalW = widths.reduce((a, b) => a + b, 0) + gap() * (words.length - 1);
+    const maxW = W * .88;
+    if (totalW > maxW) {
+      size *= maxW / totalW;
+      g.font = `700 ${size}px ${FONT}`;
+      widths = words.map(w => g.measureText(w).width);
+      totalW = widths.reduce((a, b) => a + b, 0) + gap() * (words.length - 1);
+    }
+    g.save();
+    // Frame 1 caption is fully visible at t=0; later cues fade in quickly.
+    g.globalAlpha = c[0] <= 0.001 ? 1 : clamp((t - c[0]) / .06);
+    g.font = `700 ${size}px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    let x = W / 2 - totalW / 2;
+    words.forEach((word, index) => {
+      g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = size * .16; g.shadowOffsetY = size * .04;
+      g.lineWidth = Math.max(2, size * .11); g.strokeStyle = 'rgba(2,10,16,.72)'; g.strokeText(word, x, cy);
+      g.shadowBlur = 0; g.shadowOffsetY = 0; g.shadowColor = 'transparent';
+      g.fillStyle = index === accentIndex ? accent : '#ffffff'; g.fillText(word, x, cy);
+      x += widths[index] + gap();
+    });
+    g.restore();
   }
 
   /* ---------- frame ---------- */
@@ -691,7 +883,12 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
     C = camAt(t);
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = '#061c28'; g.fillRect(0, 0, W, H);
     drawMap();
-    if (plate) { drawGraticule(drawOn.grat); drawBorders(drawOn.border); }
+    if (plate) {
+      // A small head start on the line draw keeps frame 1 from looking static.
+      drawGraticule(Math.max(drawOn.grat, .05));
+      drawBorders(Math.max(drawOn.border, .08), t);
+      drawOpeningPulse(t);
+    }
     layoutLabels(t);
     for (let i = 0; i < F.layers.length; i++) {
       const L = F.layers[i], st = layerStates[i];
@@ -705,7 +902,7 @@ const easeCounter = EasePack.SlowMo.config(0.68, 0.72);
     }
     g.fillStyle = vignette; g.fillRect(0, 0, W, H);
     const c = caps.find(c => t >= c[0] && t < c[1]);
-    if (c) { g.save(); g.globalAlpha = clamp((t - c[0]) / .08); glowText(c[2], W / 2, H * (F.captionY || .71), (F.captionSize || 50) * S, { weight: 700 }); g.restore(); }
+    if (c) drawCaption(c, t);
     bar.value = t / DURATION; tc.textContent = t.toFixed(1) + ' / ' + DURATION.toFixed(1) + 's'; window.NOW = t;
   }
 

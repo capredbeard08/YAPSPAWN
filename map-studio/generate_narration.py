@@ -26,11 +26,11 @@ LANGUAGE = "English"
 
 TARGET_RMS_DB = -23.0       # speech body level before the final mix
 PEAK_CEILING = 0.84         # about -1.5 dBFS, so no chunk ever clips
-LEAD_SILENCE = 0.18
-TAIL_SILENCE = 0.35
-MIN_GAP = 0.20
-MAX_GAP = 0.85
-MAX_CHUNK_WORDS = 26
+LEAD_SILENCE = 0.04       # start speaking almost at frame 0
+TAIL_SILENCE = 0.06       # no long dead hold after the last word
+MIN_GAP = 0.05
+MAX_GAP = 0.30            # tight cuts keep visual energy high
+MAX_CHUNK_WORDS = 24
 
 PROFILES = {
     "reflective": {
@@ -39,9 +39,9 @@ PROFILES = {
         "top_p": 0.90,
         "top_k": 40,
         "repetition_penalty": 1.05,
-        "sentence_gap": 0.34,
-        "scene_gap": 0.62,
-        "rate": 0.97,
+        "sentence_gap": 0.14,
+        "scene_gap": 0.22,
+        "rate": 0.99,
     },
     "balanced": {
         "label": "measured and warm",
@@ -49,9 +49,9 @@ PROFILES = {
         "top_p": 0.92,
         "top_k": 45,
         "repetition_penalty": 1.05,
-        "sentence_gap": 0.30,
-        "scene_gap": 0.56,
-        "rate": 1.0,
+        "sentence_gap": 0.12,
+        "scene_gap": 0.20,
+        "rate": 1.02,
     },
     "vivid": {
         "label": "lively and vivid",
@@ -59,9 +59,9 @@ PROFILES = {
         "top_p": 0.94,
         "top_k": 50,
         "repetition_penalty": 1.05,
-        "sentence_gap": 0.27,
-        "scene_gap": 0.50,
-        "rate": 1.02,
+        "sentence_gap": 0.09,
+        "scene_gap": 0.16,
+        "rate": 1.05,
     },
 }
 
@@ -268,12 +268,12 @@ def trim_silence(audio, sample_rate):
     active = np.where(rms > threshold)[0]
     if active.size == 0:
         return audio
-    start = max(0, int(active[0]) * frame - int(sample_rate * 0.035))
-    end = min(len(audio), (int(active[-1]) + 1) * frame + int(sample_rate * 0.070))
+    start = max(0, int(active[0]) * frame - int(sample_rate * 0.008))
+    end = min(len(audio), (int(active[-1]) + 1) * frame + int(sample_rate * 0.020))
     return audio[start:end]
 
 
-def fade_edges(audio, sample_rate, seconds=0.012):
+def fade_edges(audio, sample_rate, seconds=0.006):
     if audio.size < 4:
         return audio
     count = min(len(audio) // 2, max(1, int(sample_rate * seconds)))
@@ -319,11 +319,11 @@ def prepare_chunk(audio, sample_rate):
 
 
 def join_segments(segments, gaps, sample_rate):
-    fade = int(sample_rate * 0.012)
+    fade = int(sample_rate * 0.006)
     lead = np.zeros(int(sample_rate * LEAD_SILENCE), dtype=np.float32)
     pieces = [lead, segments[0]]
     for index in range(1, len(segments)):
-        gap = max(gaps[index - 1], 0.05)
+        gap = max(gaps[index - 1], 0.02)
         # Two short edge fades plus a measured pause: the join is continuous
         # even when the pause is short, so there is no click or hard cut.
         silence = np.zeros(max(0, int((gap - 2 * fade / sample_rate) * sample_rate)),
