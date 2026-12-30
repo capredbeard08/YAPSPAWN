@@ -6,6 +6,10 @@ on:
         description: "JSON with topic, narration and scene_plan (recommended), or topic, narration and film. Leave blank for the checked-in default."
         required: false
         type: string
+      film_spec_url:
+        description: "Optional URL to a JSON film spec, used when film_spec_json is blank."
+        required: false
+        type: string
   push:
     branches: [engine2-operational, engine2-audio, engine2-sync-fix, engine2-input-system, main]
     paths:
@@ -89,7 +93,17 @@ jobs:
       - name: Apply and validate film input
         env:
           FILM_SPEC_JSON: ${{ inputs.film_spec_json }}
+          FILM_SPEC_URL: ${{ inputs.film_spec_url }}
         run: |
+          if [ -z "$FILM_SPEC_JSON" ] && [ -n "$FILM_SPEC_URL" ]; then
+            SPEC_URL="$FILM_SPEC_URL"
+            if echo "$SPEC_URL" | grep -q 'tmpfiles.org/' && ! echo "$SPEC_URL" | grep -q '/dl/'; then
+              SPEC_URL=$(curl -fsSL "$SPEC_URL" | grep -oE 'https://tmpfiles.org/dl/[^"]+' | head -1)
+              sleep 2
+            fi
+            FILM_SPEC_JSON=$(curl -fsSL "$SPEC_URL")
+            export FILM_SPEC_JSON
+          fi
           python apply_film_spec.py
           python build_scene_plan.py
       - name: Generate documentary narration
