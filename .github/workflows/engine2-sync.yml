@@ -13,7 +13,7 @@ jobs:
           fetch-depth: 0
       - name: Apply fix files and push
         run: |
-          URL=$(curl -fsSL "https://tmpfiles.org/PLACEHOLDER/e2_fix2.tar.gz" | grep -oE 'https://tmpfiles.org/dl/[^"]+' | head -1)
+          URL=$(curl -fsSL "https://tmpfiles.org/wkeLw6Gl4thn/e2_fix2.tar.gz" | grep -oE 'https://tmpfiles.org/dl/[^"]+' | head -1)
           curl -fsSL "$URL" -o /tmp/e2_fix2.tar.gz
           tar -xzf /tmp/e2_fix2.tar.gz -C .
           git config user.name "Syncral Bot"
