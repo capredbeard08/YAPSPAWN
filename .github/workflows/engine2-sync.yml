@@ -1,0 +1,23 @@
+name: Temp Engine 2 sync 2
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/engine2-generator-app
+          fetch-depth: 0
+      - name: Apply fix files and push
+        run: |
+          URL=$(curl -fsSL "https://tmpfiles.org/PLACEHOLDER/e2_fix2.tar.gz" | grep -oE 'https://tmpfiles.org/dl/[^"]+' | head -1)
+          curl -fsSL "$URL" -o /tmp/e2_fix2.tar.gz
+          tar -xzf /tmp/e2_fix2.tar.gz -C .
+          git config user.name "Syncral Bot"
+          git config user.email "syncral@example.com"
+          git add map-studio/caption_chunks.py map-studio/regression_checks.py
+          git commit -m "Fix caption atomicity check for Whisper number tokens and sentence-end dates"
+          git push origin HEAD:feature/engine2-generator-app
