@@ -29,6 +29,7 @@ from app.config import settings
 from app.db import get_session
 from app.engine2 import validate_spec
 from app.engine2_topics import TOPICS
+from app.engine2_validation import entity_accuracy_problems, single_arc_problems
 from app.models import Engine2Topic
 from app.security import require_app_token
 
@@ -612,7 +613,7 @@ def loop_problem(first: str, last: str) -> str | None:
     return None
 
 
-def check_draft(draft: dict, source_text: str) -> list[str]:
+def check_draft(draft: dict, source_text: str, source_title: str = "", topic_title: str = "") -> list[str]:
     """Return a list of problems; an empty list means the draft passed the checks."""
     problems: list[str] = []
     sentences = draft.get("sentences")
@@ -655,6 +656,8 @@ def check_draft(draft: dict, source_text: str) -> list[str]:
         reason = loop_problem(first_text, last_text)
         if reason:
             problems.append(f"Sentence {len(sentences)} {reason}")
+    problems.extend(entity_accuracy_problems(draft, source_text, source_title, topic_title, _countries()))
+    problems.extend(single_arc_problems(draft, source_text, source_title, topic_title))
     return problems
 
 
@@ -788,9 +791,11 @@ def build_spec(draft: dict, source: dict, places: dict[str, tuple[float, float, 
         if isinstance(country, str) and country in _countries():
             scene["country"] = country
         labels = []
+        source_fold = (source["title"] + " " + source["text"]).casefold()
         for label in (item.get("labels") or [])[:2]:
             spot = places.get(_safe_wiki_title(label) or "")
-            if spot is not None and focus is not None:
+            # Only keep labels that come from the article/source metadata.
+            if spot is not None and focus is not None and _clean_title(spot[2]).casefold() in source_fold:
                 labels.append({"text": _clean_title(spot[2]), "lon": round(spot[0], 3), "lat": round(spot[1] + focus["span"] * 0.03, 3)})
         if labels:
             scene["labels"] = labels
@@ -828,7 +833,7 @@ async def _write_film(client: httpx.AsyncClient, source: dict, topic_title: str)
     problems: list[str] = []
     for round_number in range(MAX_WRITE_ATTEMPTS):
         draft = await call_writer(messages)
-        problems = check_draft(draft, source["text"])
+        problems = check_draft(draft, source["text"], source["title"], topic_title)
         warnings: list[str] = []
         if not problems:
             quote_names = {

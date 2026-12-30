@@ -1,0 +1,134 @@
+{
+  "topic": "How the Sahara feeds the Amazon",
+  "narration": "Across the Amazon, heavy rainfall washes nutrients from the soil. Yet this rainforest receives an extraordinary delivery from thousands of miles away. In the Sahara, winds lift mineral-rich dust from the Bodélé Depression, an ancient lake bed. Carried west across the Atlantic, the dust settles over the Amazon, bringing phosphorus that helps replenish the forest floor. Two distant landscapes, connected by the wind.",
+  "scene_plan": {
+    "duration": 30,
+    "size": [
+      1080,
+      1920
+    ],
+    "fps": 30,
+    "scenes": [
+      {
+        "narration_excerpt": "Across the Amazon, heavy rainfall washes nutrients from the soil.",
+        "focus": {
+          "lon": -60,
+          "lat": -4,
+          "span": 50
+        },
+        "country": "Brazil",
+        "title": "The Amazon",
+        "labels": [
+          {
+            "text": "Amazon rainforest",
+            "lon": -60,
+            "lat": -12
+          }
+        ],
+        "zones": [
+          {
+            "lon": -61,
+            "lat": -4,
+            "rx": 12,
+            "ry": 7,
+            "color": "#2f8dff"
+          }
+        ],
+        "icons": [
+          {
+            "emoji": "🌳",
+            "lon": -62,
+            "lat": -4
+          }
+        ]
+      },
+      {
+        "narration_excerpt": "Yet this rainforest receives an extraordinary delivery from thousands of miles away.",
+        "focus": {
+          "lon": -24,
+          "lat": 10,
+          "span": 100
+        },
+        "title": "A distant connection",
+        "arrows": [
+          {
+            "from": [
+              16,
+              17
+            ],
+            "dest": [
+              -58,
+              0
+            ],
+            "bend": -0.08
+          }
+        ]
+      },
+      {
+        "narration_excerpt": "In the Sahara, winds lift mineral-rich dust from the Bodélé Depression, an ancient lake bed.",
+        "focus": {
+          "lon": 17,
+          "lat": 17,
+          "span": 34
+        },
+        "country": "Chad",
+        "country_color": "#ffb02e",
+        "title": "The Sahara",
+        "labels": [
+          {
+            "text": "Bodélé Depression",
+            "lon": 17,
+            "lat": 23
+          }
+        ],
+        "icons": [
+          {
+            "emoji": "🏜️",
+            "lon": 17,
+            "lat": 17
+          }
+        ],
+        "zones": [
+          {
+            "lon": 17,
+            "lat": 17,
+            "rx": 4,
+            "ry": 3,
+            "color": "#d9a441"
+          }
+        ]
+      },
+      {
+        "narration_excerpt": "Carried west across the Atlantic, the dust settles over the Amazon, bringing phosphorus that helps replenish the forest floor.",
+        "focus": {
+          "lon": -25,
+          "lat": 8,
+          "span": 100
+        },
+        "title": "Across the Atlantic",
+        "arrows": [
+          {
+            "from": [
+              16,
+              17
+            ],
+            "dest": [
+              -58,
+              0
+            ],
+            "bend": -0.08
+          }
+        ]
+      },
+      {
+        "narration_excerpt": "Two distant landscapes, connected by the wind.",
+        "focus": {
+          "lon": -30,
+          "lat": 5,
+          "span": 120
+        },
+        "title": "One connected planet"
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "topic": "Regression fixture: Bir Tawil",
+  "narration": "This dry triangle belongs to no country, yet two states still avoid it. The line covers 2,060 square kilometres, and only 1.2 km of track crosses it. Nobody lives on 67% of this hot desert ground.",
+  "scene_plan": {
+    "duration": 14,
+    "size": [1080, 1920],
+    "fps": 30,
+    "scenes": [
+      {
+        "narration_excerpt": "This dry triangle belongs to no country, yet two states still avoid it.",
+        "focus": {"lon": 33.5, "lat": 22, "span": 20},
+        "country": "Egypt",
+        "title": "Why does no country want this dry triangle?",
+        "labels": [
+          {"text": "Bir Tawil", "lon": 33.5, "lat": 22},
+          {"text": "Edge of the desert map boundary", "lon": 41.5, "lat": 22}
+        ]
+      },
+      {
+        "narration_excerpt": "The line covers 2,060 square kilometres, and only 1.2 km of track crosses it.",
+        "focus": {"lon": 33.5, "lat": 22, "span": 20},
+        "title": "How big is a country nobody claims?",
+        "labels": [{"text": "Bir Tawil", "lon": 33.5, "lat": 22}]
+      },
+      {
+        "narration_excerpt": "Nobody lives on 67% of this hot desert ground.",
+        "focus": {"lon": 33.5, "lat": 22, "span": 20},
+        "title": "Who would even live in this empty place?"
+      }
+    ]
+  }
+}

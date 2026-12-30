@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     transcription_model: str = ""
     github_engine2_token: str = ""
     github_engine2_repo: str = "capredbeard08/YAPSPAWN"
-    github_engine2_ref: str = "engine2-sync-fix"
+    github_engine2_ref: str = "feature/engine2-generator-app"
     github_engine2_workflow: str = "engine2-render.yml"
     # Engine 3 worker runs on GitHub Actions too and reuses GITHUB_ENGINE2_TOKEN.
     github_engine3_workflow: str = "engine3-worker.yml"
