@@ -1,5 +1,6 @@
 import re
 import regression_checks_base as _base
+from regression_checks_base import *
 UNIT_WORDS = _base.UNIT_WORDS
 def _atomic_phrases(word_timings):
     raw = [str(item.get('word') or '').strip() for item in word_timings]

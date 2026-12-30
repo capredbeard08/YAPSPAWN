@@ -1,5 +1,6 @@
 import re
 import caption_chunks_base as _base
+from caption_chunks_base import *
 _ORIGINAL_MERGE = _base._merge_atomic_raw
 def _ends_digit(item):
     return bool(re.search(r'\d$', str(item.get('word') or '').strip().strip('“”‘’"')))
