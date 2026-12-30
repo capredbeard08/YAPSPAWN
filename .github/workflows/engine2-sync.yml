@@ -1,4 +1,4 @@
-name: Temp Engine 2 writer sync
+name: Temp Engine 2 sync
 on:
   workflow_dispatch:
 permissions:
