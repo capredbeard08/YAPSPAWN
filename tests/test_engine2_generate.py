@@ -107,11 +107,29 @@ class Groq:
         return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
 
 
+class Gemini:
+    def __init__(self, *answers):
+        self.answers, self.requests = list(answers), []
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        self.requests.append({"url": str(request.url), "headers": dict(request.headers), "body": body})
+        answer = self.answers.pop(0)
+        if isinstance(answer, httpx.Response):
+            return answer
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]})
+
+
 @pytest.fixture
 def setup(monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", "gsk-test")
     monkeypatch.setattr(settings, "groq_model", "openai/gpt-oss-120b")
     monkeypatch.setattr(settings, "groq_fallback_model", "openai/gpt-oss-20b")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-helium")
+    monkeypatch.setattr(settings, "gemini_base_url", "https://generativelanguage.googleapis.com/v1beta")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "cerebras_model", "gpt-oss-120b")
     used = set()
 
     async def used_keys(session): return set(used)
@@ -128,11 +146,25 @@ def setup(monkeypatch):
     yield used
     gen._WIKI_TRANSPORT = None
     gen._GROQ_TRANSPORT = None
+    gen._GEMINI_TRANSPORT = None
+    gen._CEREBRAS_TRANSPORT = None
 
 
 def groq(*answers):
     mock = Groq(*answers)
     gen._GROQ_TRANSPORT = httpx.MockTransport(mock)
+    return mock
+
+
+def gemini(*answers):
+    mock = Gemini(*answers)
+    gen._GEMINI_TRANSPORT = httpx.MockTransport(mock)
+    return mock
+
+
+def cerebras(*answers):
+    mock = Groq(*answers)
+    gen._CEREBRAS_TRANSPORT = httpx.MockTransport(mock)
     return mock
 
 
@@ -210,6 +242,60 @@ async def test_fallback_model_is_used_when_the_main_one_is_rate_limited(setup):
     mock = groq(httpx.Response(429, json={"error": "rate limit"}), good_draft())
     await run()
     assert [r["model"] for r in mock.requests] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+
+@pytest.mark.anyio
+async def test_groq_rate_limit_falls_back_to_gemini_and_succeeds(setup, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "gemini-test")
+    groq_mock = groq(httpx.Response(429, json={"error": "rate limit"}), httpx.Response(429, json={"error": "rate limit"}))
+    gemini_mock = gemini(good_draft())
+    result = await run()
+    assert result["topic"] == "Niger River"
+    assert [r["model"] for r in groq_mock.requests] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+    assert len(gemini_mock.requests) == 1
+    sent = gemini_mock.requests[0]
+    assert sent["url"].endswith("/models/gemini-helium:generateContent")
+    assert sent["headers"]["x-goog-api-key"] == "gemini-test"
+    assert sent["body"]["systemInstruction"]["parts"][0]["text"] == gen.SYSTEM_PROMPT
+    expected = gen.build_messages("Niger River", {"title": "Niger River", "text": SOURCE})
+    assert sent["body"]["contents"] == [{"role": "user", "parts": [{"text": expected[1]["content"]}]}]
+    assert sent["body"]["generationConfig"]["responseMimeType"] == "application/json"
+    assert sent["body"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
+    assert result["spec"]["scene_plan"]["scenes"][0]["narration_excerpt"] == good_draft()["sentences"][0]["text"]
+    assert "niger river" in setup
+
+
+@pytest.mark.anyio
+async def test_every_provider_failing_returns_a_clear_error_naming_them(setup, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "gemini-test")
+    monkeypatch.setattr(settings, "cerebras_api_key", "csk-test")
+    groq(httpx.Response(429, json={"error": "rate limit"}), httpx.Response(429, json={"error": "rate limit"}))
+    gemini(httpx.Response(429, json={"error": "quota"}))
+    cerebras(httpx.Response(503, json={"error": "busy"}))
+    with pytest.raises(HTTPException) as caught:
+        await run()
+    assert caught.value.status_code == 502
+    detail = caught.value.detail
+    for name in ("Groq", "Gemini", "Cerebras", "openai/gpt-oss-120b: HTTP 429", "gemini-helium: HTTP 429", "gpt-oss-120b: HTTP 503"):
+        assert name in detail
+    assert "unavailable" in detail and "Try again in a minute" in detail
+    assert not setup
+
+
+@pytest.mark.anyio
+async def test_gemini_failure_falls_back_to_cerebras_when_configured(setup, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "gemini-test")
+    monkeypatch.setattr(settings, "cerebras_api_key", "csk-test")
+    groq(httpx.Response(429, json={"error": "rate limit"}), httpx.Response(500, json={"error": "server"}))
+    gemini(httpx.Response(429, json={"error": "quota"}))
+    cerebras_mock = cerebras(good_draft())
+    result = await run()
+    assert result["topic"] == "Niger River"
+    assert len(cerebras_mock.requests) == 1
+    sent = cerebras_mock.requests[0]
+    assert sent["model"] == "gpt-oss-120b"
+    assert sent["messages"] == gen.build_messages("Niger River", {"title": "Niger River", "text": SOURCE})
+    assert sent["response_format"] == {"type": "json_object"}
 
 
 @pytest.mark.anyio

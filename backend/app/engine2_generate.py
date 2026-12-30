@@ -1,8 +1,9 @@
 """One-tap Engine 2 scripts.
 
-Pick an evergreen topic, ground it in the Wikipedia article, have a Groq model write
-the narration, place every scene on the map from Wikipedia's coordinates (the model
-never supplies coordinates), and fact-check the draft before it reaches the renderer.
+Pick an evergreen topic, ground it in the Wikipedia article, have a writer model
+(Groq first, then Gemini, then Cerebras when configured) write the narration, place
+every scene on the map from Wikipedia's coordinates (the model never supplies
+coordinates), and fact-check the draft before it reaches the renderer.
 
 The model can only see the article text we give it. Every sentence has to quote the
 supporting line of that text, and the quote must appear in the article word for word.
@@ -36,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_MODEL_DEFAULT = "gemini-helium"
+CEREBRAS_BASE = "https://api.cerebras.ai/v1"
+CEREBRAS_MODEL_DEFAULT = "gpt-oss-120b"
 USER_AGENT = "SyncralEngine2/1.0 (https://github.com/capredbeard08/YAPSPAWN; personal project)"
 SCALES = {"close": 14.0, "region": 32.0, "wide": 70.0, "global": 120.0}
 MAX_SOURCE_CHARS = 9000
@@ -43,6 +48,8 @@ MIN_SOURCE_CHARS = 600
 
 _WIKI_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests inject mocks
 _GROQ_TRANSPORT: httpx.AsyncBaseTransport | None = None
+_GEMINI_TRANSPORT: httpx.AsyncBaseTransport | None = None
+_CEREBRAS_TRANSPORT: httpx.AsyncBaseTransport | None = None
 _sleep = asyncio.sleep
 
 
@@ -181,7 +188,7 @@ async def next_topics(session: AsyncSession, count: int = 3) -> list[str]:
     return fresh[:count]
 
 
-# --- Groq ----------------------------------------------------------------------
+# --- Writer providers ----------------------------------------------------------
 
 SYSTEM_PROMPT = (
     "You write narration for short vertical map documentaries in a 'did you know' style, about 40 seconds long. "
@@ -229,11 +236,38 @@ def _parse_json(content: str) -> dict:
     return data
 
 
-async def call_groq(messages: list[dict]) -> dict:
+class _ProviderError(Exception):
+    """One provider could not return a usable JSON object."""
+
+
+def _gemini_key() -> str:
+    return getattr(settings, "gemini_api_key", "") or ""
+
+
+def _gemini_model() -> str:
+    return getattr(settings, "gemini_model", "") or GEMINI_MODEL_DEFAULT
+
+
+def _gemini_base() -> str:
+    return getattr(settings, "gemini_base_url", "") or GEMINI_BASE
+
+
+def _cerebras_key() -> str:
+    return getattr(settings, "cerebras_api_key", "") or ""
+
+
+def _cerebras_model() -> str:
+    return getattr(settings, "cerebras_model", "") or CEREBRAS_MODEL_DEFAULT
+
+
+async def _try_groq(messages: list[dict]) -> dict:
+    """Call the Groq models in order. Raises _ProviderError with a short reason."""
     if not settings.groq_api_key:
-        raise HTTPException(424, "Script writing is not set up on the server yet: GROQ_API_KEY is missing.")
+        raise _ProviderError("GROQ_API_KEY is missing")
     models = [m for m in (settings.groq_model, settings.groq_fallback_model) if m]
-    last = "no model configured"
+    if not models:
+        raise _ProviderError("no model configured")
+    errors: list[str] = []
     async with httpx.AsyncClient(
         headers={"Authorization": f"Bearer {settings.groq_api_key}"},
         timeout=httpx.Timeout(20.0, read=90.0),
@@ -250,26 +284,169 @@ async def call_groq(messages: list[dict]) -> dict:
                 try:
                     response = await client.post(GROQ_URL, json=body)
                 except httpx.HTTPError as exc:
-                    last = f"{model}: {type(exc).__name__}"
+                    errors.append(f"{model}: {type(exc).__name__}")
                     break
                 if response.status_code == 401:
-                    raise HTTPException(424, "Groq rejected the API key. Check GROQ_API_KEY on the server.")
+                    raise _ProviderError("API key rejected")
                 if response.status_code == 400 and attempt == 0 and "reasoning" in response.text.lower():
                     continue  # that model does not take reasoning_effort; retry without it
                 if response.status_code in (429, 500, 502, 503):
-                    last = f"{model}: HTTP {response.status_code}"
+                    errors.append(f"{model}: HTTP {response.status_code}")
                     await _sleep(1)
                     break  # try the fallback model
                 if not response.is_success:
-                    last = f"{model}: HTTP {response.status_code}"
+                    errors.append(f"{model}: HTTP {response.status_code}")
                     break
                 try:
                     return _parse_json(response.json()["choices"][0]["message"]["content"])
                 except (KeyError, IndexError, ValueError, TypeError):
-                    last = f"{model}: unreadable answer"
+                    errors.append(f"{model}: unreadable answer")
                     continue
-    logger.warning("Groq failed: %s", last)
-    raise HTTPException(502, f"The script writer is unavailable right now ({last}). Try again in a minute.")
+    raise _ProviderError(", ".join(errors) or "no usable answer")
+
+
+async def _gemini_text(messages: list[dict]) -> str:
+    """Plain REST call to Gemini generateContent using the same messages."""
+    key = _gemini_key()
+    if not key:
+        raise _ProviderError("GEMINI_API_KEY is missing")
+    model = _gemini_model()
+    system_text = "\n\n".join(
+        str(m.get("content") or "") for m in messages if m.get("role") == "system"
+    ).strip()
+    contents = []
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            continue
+        contents.append({
+            "role": "model" if role == "assistant" else "user",
+            "parts": [{"text": str(message.get("content") or "")}],
+        })
+    generation_config: dict = {
+        "temperature": 0.4,
+        "maxOutputTokens": 8192,
+        "responseMimeType": "application/json",
+    }
+    # Gemini 3/4 models (Helium included) spend output tokens on thinking by default.
+    if model.startswith(("gemini-helium", "gemini-4", "gemini-3")):
+        generation_config["thinkingConfig"] = {"thinkingLevel": "LOW"}
+    payload: dict = {"contents": contents, "generationConfig": generation_config}
+    if system_text:
+        payload["systemInstruction"] = {"parts": [{"text": system_text}]}
+    url = _gemini_base().rstrip("/") + "/models/" + model + ":generateContent"
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(90.0, connect=15.0), transport=_GEMINI_TRANSPORT
+    ) as client:
+        try:
+            response = await client.post(
+                url,
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json=payload,
+            )
+        except httpx.HTTPError as exc:
+            raise _ProviderError(f"{model}: {type(exc).__name__}")
+    if not response.is_success:
+        raise _ProviderError(f"{model}: HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError:
+        raise _ProviderError(f"{model}: unreadable answer")
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise _ProviderError(f"{model}: no answer")
+    candidate = candidates[0] if isinstance(candidates[0], dict) else {}
+    parts = (candidate.get("content") or {}).get("parts") or []
+    text = "".join(
+        str(part.get("text") or "") for part in parts
+        if isinstance(part, dict) and not part.get("thought")
+    )
+    if not text.strip():
+        raise _ProviderError(f"{model}: empty answer")
+    return text
+
+
+async def _try_cerebras(messages: list[dict]) -> dict:
+    """OpenAI-compatible Cerebras call, same messages and JSON object answer."""
+    model = _cerebras_model()
+    body = {
+        "model": model, "messages": messages, "temperature": 0.4,
+        "max_tokens": 6000, "response_format": {"type": "json_object"},
+    }
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {_cerebras_key()}"},
+        timeout=httpx.Timeout(20.0, read=90.0),
+        transport=_CEREBRAS_TRANSPORT,
+    ) as client:
+        try:
+            response = await client.post(CEREBRAS_BASE.rstrip("/") + "/chat/completions", json=body)
+        except httpx.HTTPError as exc:
+            raise _ProviderError(f"{model}: {type(exc).__name__}")
+    if not response.is_success:
+        raise _ProviderError(f"{model}: HTTP {response.status_code}")
+    try:
+        return _parse_json(response.json()["choices"][0]["message"]["content"])
+    except (KeyError, IndexError, ValueError, TypeError):
+        raise _ProviderError(f"{model}: unreadable answer")
+
+
+async def call_writer(messages: list[dict]) -> dict:
+    """Try Groq first, then Gemini, then Cerebras when configured.
+
+    Every provider gets the same messages and must return one JSON object. The
+    result then goes through the same checks in _write_film (headline, opening,
+    loop, source quotes and validate_spec). If every provider fails, the error
+    names each provider tried and why it failed.
+    """
+    has_groq = bool(settings.groq_api_key)
+    has_gemini = bool(_gemini_key())
+    has_cerebras = bool(_cerebras_key())
+    if not (has_groq or has_gemini or has_cerebras):
+        raise HTTPException(
+            424,
+            "Script writing is not set up on the server yet: set GROQ_API_KEY, GEMINI_API_KEY or CEREBRAS_API_KEY.",
+        )
+    failures: list[str] = []
+    groq_rejected = False
+    if has_groq:
+        try:
+            return await _try_groq(messages)
+        except _ProviderError as exc:
+            reason = str(exc)
+            groq_rejected = reason == "API key rejected"
+            failures.append(f"Groq ({reason})")
+        except Exception as exc:
+            failures.append(f"Groq ({type(exc).__name__})")
+    if has_gemini:
+        model = _gemini_model()
+        try:
+            return _parse_json(await _gemini_text(messages))
+        except _ProviderError as exc:
+            failures.append(f"Gemini ({exc})")
+        except (ValueError, TypeError):
+            failures.append(f"Gemini ({model}: unreadable answer)")
+        except Exception as exc:
+            failures.append(f"Gemini ({model}: {type(exc).__name__})")
+    if has_cerebras:
+        try:
+            return await _try_cerebras(messages)
+        except _ProviderError as exc:
+            failures.append(f"Cerebras ({exc})")
+        except Exception as exc:
+            failures.append(f"Cerebras ({type(exc).__name__})")
+    # Only a bad Groq key and no other provider configured: tell the operator what to fix.
+    if groq_rejected and not has_gemini and not has_cerebras:
+        raise HTTPException(424, "Groq rejected the API key. Check GROQ_API_KEY on the server.")
+    detail = "; ".join(failures) or "no provider configured"
+    logger.warning("Engine 2 script writer failed: %s", detail)
+    raise HTTPException(
+        502,
+        f"The script writer is unavailable right now. Tried {detail}. Try again in a minute.",
+    )
+
+
+# Old name kept so other Engine 2 helpers that import call_groq get the fallback too.
+call_groq = call_writer
 
 
 # --- Checking and building ----------------------------------------------------
@@ -541,7 +718,7 @@ async def _write_film(client: httpx.AsyncClient, source: dict, topic_title: str)
     messages = build_messages(topic_title, source)
     problems: list[str] = []
     for round_number in range(2):
-        draft = await call_groq(messages)
+        draft = await call_writer(messages)
         problems = check_draft(draft, source["text"])
         warnings: list[str] = []
         if not problems:
