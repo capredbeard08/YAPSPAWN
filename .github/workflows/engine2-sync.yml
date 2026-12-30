@@ -13,7 +13,8 @@ jobs:
           fetch-depth: 0
       - name: Apply files and push
         run: |
-          curl -fsSL "https://tmpfiles.org/dl/waAapFxjZB3A/e2_writer_fix.tar.gz" -o /tmp/e2_writer_fix.tar.gz
+          curl -fsSL "https://tmpfiles.org/dl/1798618645.64b6ae8561aa2d10/waAapFxjZB3A/e2_writer_fix.tar.gz" -o /tmp/e2_writer_fix.tar.gz
+          file /tmp/e2_writer_fix.tar.gz
           tar -xzf /tmp/e2_writer_fix.tar.gz -C .
           git config user.name "Syncral Bot"
           git config user.email "syncral@example.com"
