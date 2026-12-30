@@ -15,8 +15,9 @@ jobs:
         run: |
           curl -fsSL "https://tmpfiles.org/dl/1798628414.38e02b8e67efccd2/wNemwc6EEyzN/e2_regressions.tar.gz" -o /tmp/e2_regressions.tar.gz
           tar -xzf /tmp/e2_regressions.tar.gz -C .
+          git checkout -- .github/workflows/engine2-render.yml
           git config user.name "Syncral Bot"
           git config user.email "syncral@example.com"
-          git add map-studio backend/app/config.py backend/app/engine2_generate.py backend/app/engine2_validation.py tests/test_engine2_regressions.py .github/workflows/engine2-render.yml
+          git add map-studio backend/app/config.py backend/app/engine2_generate.py backend/app/engine2_validation.py tests/test_engine2_regressions.py
           git commit -m "Engine 2: add regression checks and fix map-studio caps, safe bounds and header reset"
           git push origin HEAD:feature/engine2-generator-app
