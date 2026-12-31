@@ -1,0 +1,68 @@
+name: Engine 3 OpenBone proof (Step 0)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/engine3-openbone]
+    paths:
+      - 'backend/app/engine3/openbone/**'
+      - '.github/workflows/engine3-openbone-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install pinned OpenBone packages
+        run: npm ci --prefix backend/app/engine3/openbone --no-audit --no-fund
+      - name: Generate actor rig and probe plan from the recorded script
+        working-directory: backend/app/engine3/openbone
+        run: |
+          mkdir -p out
+          node build_actor.mjs
+          python make_probe_plan.py
+      - name: Check pull-up rig geometry
+        working-directory: backend/app/engine3/openbone
+        run: node verify_rig.mjs | tee out/rig-check.log
+      - name: Render 10s pull-up clip
+        working-directory: backend/app/engine3/openbone
+        run: node render.mjs --clip --out out/pullup-10s.mp4 --preset medium | tee out/clip.log
+      - name: Create 65.44s audio track for mux timing
+        working-directory: backend/app/engine3/openbone
+        run: ffmpeg -v error -y -f lavfi -i anullsrc=r=44100:cl=stereo -t 65.44 -c:a aac -b:a 160k out/probe-voice.m4a
+      - name: Render 65s probe
+        working-directory: backend/app/engine3/openbone
+        run: node render.mjs --plan probe_plan.json --out out/probe-65s.mp4 --audio out/probe-voice.m4a --preset medium | tee out/probe.log
+      - name: Collect timings
+        working-directory: backend/app/engine3/openbone
+        run: |
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -of json out/pullup-10s.mp4 > out/clip-ffprobe.json
+          ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -of json out/probe-65s.mp4 > out/probe-ffprobe.json
+          cat out/clip.stats.json out/probe-65s.stats.json
+      - name: Upload proof artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine3-openbone-step0
+          path: |
+            backend/app/engine3/openbone/out/pullup-10s.mp4
+            backend/app/engine3/openbone/out/probe-65s.mp4
+            backend/app/engine3/openbone/out/*.stats.json
+            backend/app/engine3/openbone/out/*.log
+            backend/app/engine3/openbone/out/rig-check.json
+            backend/app/engine3/openbone/out/*-ffprobe.json
+          if-no-files-found: error
+          retention-days: 30

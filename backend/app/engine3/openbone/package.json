@@ -1,0 +1,13 @@
+{
+  "name": "syncral-engine3-openbone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Engine 3 OpenBone proof renderer: runtime, canvas renderer and native canvas only.",
+  "type": "module",
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "@openbone/core": "0.6.2",
+    "@openbone/render-canvas": "0.6.2",
+    "@openbone/runtime": "0.6.2"
+  }
+}

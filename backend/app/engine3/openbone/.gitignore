@@ -1,0 +1,7 @@
+node_modules/
+out/
+assets/
+*.mp4
+*.m4a
+*.wav
+*.png
