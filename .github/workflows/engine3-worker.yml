@@ -65,6 +65,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig espeak-ng
       - name: Install animeStudio animation dependencies (toon video)
         run: npm ci --prefix backend/app/engine3/anime --no-audit --no-fund
+      - name: Install OpenBone animation dependencies
+        run: npm ci --prefix backend/app/engine3/openbone --no-audit --no-fund
       - name: Install worker dependencies
         run: |
           python -m pip install --upgrade pip

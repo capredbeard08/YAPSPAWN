@@ -14,12 +14,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install FFmpeg for media integration test
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install OpenBone animation dependencies
+        run: npm ci --prefix backend/app/engine3/openbone --no-audit --no-fund
       - name: Install API and test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt pytest
+          pip install -r backend/requirements.txt pytest numpy pillow
       - name: Compile Python modules
         run: python -m compileall -q backend/app
       - name: Run tests

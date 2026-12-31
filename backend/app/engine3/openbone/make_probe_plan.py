@@ -1,8 +1,14 @@
-"""Build the Step 0 probe plan from the recorded Engine 3 script and its voice timings.
+"""Build the Step 1/2 proof plan from the recorded Engine 3 script and timings.
 
 The timing list below is the recorded beat timing from the previous Render run
 (engine3-anime-result.json, 65.44 s, 1963 frames). The voice and beat timing are
-not changed. This script only turns each beat's action into OpenBone channels.
+not changed. Each beat keeps the writer's actor plan; the renderer expands
+`two` / `vs` / `race` to at least two figures and `circle_people` / `shovels`
+to a small background crowd with its own phase per figure.
+
+For this proof only, the "friends" beat (index 8) is tagged `circle_people`
+so the 65 s clip exercises a crowd beat with the recorded voice. Real batches
+use the writer's scene unchanged.
 """
 from __future__ import annotations
 
@@ -15,8 +21,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.engine3 import anime  # noqa: E402
-from app.engine3 import rig  # noqa: E402
 from app.engine3.actions import plan_actors  # noqa: E402
 
 # start, end from the recorded 65.44 s render (16 beats).
@@ -55,24 +59,6 @@ def chunks_for(timed):
     return chunks
 
 
-def actor_tracks(action: str, dur: float, idx: int):
-    initial, moves = anime._moves(action, dur, idx)
-    prev = {ch: float(initial.get(ch, 0.0)) for ch in anime.CHANNEL_KEYS}
-    tracks = {ch: [] for ch in anime.CHANNEL_KEYS}
-    for at, mdur, target, ease in moves:
-        for ch in anime.CHANNEL_KEYS:
-            to = float(target.get(ch, prev[ch]))
-            if abs(to - prev[ch]) < 1e-3:
-                continue
-            tracks[ch].append([round(at, 4), round(max(0.05, mdur), 4),
-                               round(prev[ch], 4), round(to, 4), ease])
-        prev = {ch: float(target.get(ch, prev[ch])) for ch in anime.CHANNEL_KEYS}
-    return {
-        "initial": {ch: round(float(initial.get(ch, 0.0)), 4) for ch in anime.CHANNEL_KEYS},
-        "tracks": tracks,
-    }
-
-
 def main():
     script = json.loads((ROOT / "spike" / "anime" / "script.json").read_text())
     beats = []
@@ -80,23 +66,16 @@ def main():
     for i, (beat, (start, end)) in enumerate(zip(script["BEATS"], TIMES)):
         dur = max(0.2, end - start)
         timed.append((start, dur, beat["sentence"]))
-        planned = plan_actors(beat)
-        count = max(1, min(3, len(planned)))
-        xs = rig.actor_xs(count)
-        actor_y = rig.actor_anchor_y(count)
-        scale = rig.actor_scale(count)
-        actors = []
-        for k, info in enumerate(planned):
-            action = info["action"]
-            tr = actor_tracks(action, dur, k)
-            actors.append({
-                "action": action, "label": info.get("label", ""),
-                "x": xs[k], "y": actor_y, "scale": scale,
-                "initial": tr["initial"], "tracks": tr["tracks"],
-            })
+        scene = beat.get("scene")
+        sentence = beat["sentence"]
+        # Proof-only scene tag: the friends beat shows a small crowd.
+        if i == 8 or (scene == "one" and "friends" in sentence.lower()):
+            scene = "circle_people"
+        planned = plan_actors({**beat, "scene": scene})
+        actors = [{"action": a["action"], "label": a.get("label", "")} for a in planned[:3]]
         beats.append({
             "index": i, "start": start, "end": end, "duration": round(dur, 4),
-            "sentence": beat["sentence"], "scene": beat["scene"], "args": beat.get("args") or {},
+            "sentence": sentence, "scene": scene, "args": beat.get("args") or {},
             "action": beat.get("action"), "actors": actors,
         })
     chunks = chunks_for(timed)
@@ -109,7 +88,9 @@ def main():
     }
     out = HERE / "probe_plan.json"
     out.write_text(json.dumps(plan, ensure_ascii=False, indent=1))
-    print("wrote", out, "beats", len(beats), "captions", len(chunks))
+    print("wrote", out, "beats", len(beats), "captions", len(chunks),
+          "crowd", [b["index"] for b in beats if b["scene"] == "circle_people"],
+          "pair", [b["index"] for b in beats if b["scene"] in ("two", "vs", "race")])
 
 
 if __name__ == "__main__":
