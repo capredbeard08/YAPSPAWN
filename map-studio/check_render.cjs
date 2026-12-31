@@ -199,28 +199,29 @@ const watchdog = setTimeout(() => {
         }
       }
       // Caption cue boundaries must never cut a numbered/unit token.
+      // A sentence-ending period (for example "and 1902.") is not a split token.
       const cues = (dbg.caps || []).map(c => String(c[2] || ''));
+      const cueWords = cues.map(text => text.split(/\s+/).filter(Boolean));
       const tokenProblems = [];
-      const numUnit = /(?:^|\s)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(%|km²|km2|km|mi|kg|m|cm|mm)?(?=\s|$|[.,;:!?])/gi;
-      cues.forEach((text, index) => {
-        const words = text.split(/\s+/).filter(Boolean);
+      const unitWords = new Set(['%', 'km²', 'km2', 'km', 'mi', 'kg', 'm', 'cm', 'mm', 'percent']);
+      cueWords.forEach((words, index) => {
         words.forEach(word => {
-          if (/^\d+[,.]$/.test(word) || /^[,.]\d+$/.test(word)) {
-            tokenProblems.push({ cue: index, text, reason: 'split number fragment' });
+          // A glued tail such as ",060" or ".2" means a number was split.
+          if (/^[,.]\d+$/.test(word)) {
+            tokenProblems.push({ cue: index, text: cues[index], reason: 'split number fragment' });
           }
-          if (/^\d+%?$/.test(word) && index + 1 < cues.length) {
-            const nextFirst = (cues[index + 1].split(/\s+/)[0] || '');
-            if (/^(\d{3}|%)/.test(nextFirst)) tokenProblems.push({ cue: index, text, next: cues[index + 1], reason: 'number split across cues' });
-          }
-          if (/^(?:%|km²|km2|km|mi|kg|cm|mm)$/i.test(word)) {
-            const prevText = index > 0 ? cues[index - 1] : '';
-            const prevLast = prevText.split(/\s+/).filter(Boolean).pop() || '';
-            if (/\d$/.test(prevLast)) tokenProblems.push({ cue: index, text, previous: prevText, reason: 'unit split across cues' });
-          }
-          const match = word.match(/(\d{1,3}(?:,\d{3})+|\d+\.\d)(?![0-9])/);
-          if (match && /(^|[,.])\d+[,.]$/.test(word)) tokenProblems.push({ cue: index, text, reason: 'broken decimal or comma number' });
         });
-        void numUnit;
+        if (index + 1 >= cueWords.length || !words.length || !cueWords[index + 1].length) return;
+        const last = words[words.length - 1];
+        const first = cueWords[index + 1][0].replace(/^["'“‘(]+/, '');
+        const firstCore = first.replace(/[.,;:!?]+$/, '');
+        if ((/\d,$/.test(last) && /^\d/.test(first)) ||
+            (/\d$/.test(last) && (/^\d{3}$/.test(firstCore) || unitWords.has(firstCore.toLowerCase())))) {
+          tokenProblems.push({ cue: index, text: cues[index], next: cues[index + 1], reason: 'token split across cues' });
+        }
+        if ((/\d+\.$/.test(last) || /\d+\.\d$/.test(last)) && /^\d/.test(first)) {
+          tokenProblems.push({ cue: index, text: cues[index], next: cues[index + 1], reason: 'split decimal across cues' });
+        }
       });
       return {
         HEADER_RESET: { pass: headerOverlaps.length === 0, failures: headerOverlaps },
