@@ -127,6 +127,7 @@ jobs:
           mkdir -p out
           python regression_checks.py | tee out/regression-checks.log
       - name: Run Engine 2 rendered engine regression checks
+        timeout-minutes: 10
         run: |
           set -o pipefail
           node check_render.cjs | tee -a out/regression-checks.log

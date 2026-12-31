@@ -7,6 +7,10 @@
                   Shorts UI safe area (zero clipping).
    TOKEN_ATOMICITY  caption cues do not split numbers with commas, decimals,
                   percentages or number+unit phrases.
+
+   The script always finishes: it has a hard overall timeout, closes the browser
+   and the local server in a finally block, and fails with a clear message when
+   the page never becomes ready or when the run takes too long.
 */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,6 +18,9 @@ const http = require('node:http');
 const { chromium } = require('playwright');
 
 const root = __dirname;
+const OVERALL_TIMEOUT_MS = Number(process.env.CHECK_RENDER_TIMEOUT_MS) || 300000;
+const LOAD_TIMEOUT_MS = Number(process.env.CHECK_RENDER_LOAD_TIMEOUT_MS) || 60000;
+const READY_TIMEOUT_MS = Number(process.env.CHECK_RENDER_READY_TIMEOUT_MS) || 120000;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -37,21 +44,99 @@ function startServer() {
       });
     });
     server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    server.listen(0, '127.0.0.1', () => resolve(server));
   });
 }
 
-(async () => {
-  const port = await startServer();
-  const browser = await chromium.launch({
-    headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-timer-throttling'],
-  });
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise(resolve => setTimeout(resolve, ms)),
+  ]);
+}
+
+async function waitForReady(page) {
+  // The engine exposes window.READY as a Promise. A plain truthiness wait
+  // passes immediately because a Promise is always truthy, and the following
+  // await would then hang forever if the Promise never settles. Wait on a
+  // real engine signal, then race READY against a bounded timeout.
+  await page.waitForFunction(
+    () => !!window.FILM && !!window.__ENGINE_DEBUG && typeof window.seek === 'function',
+    null,
+    { timeout: LOAD_TIMEOUT_MS },
+  );
+  const state = await page.evaluate(async (ms) => {
+    if (!window.READY || typeof window.READY.then !== 'function') {
+      return { ok: false, reason: 'window.READY is missing or not a Promise' };
+    }
+    let timer;
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => resolve('__timeout__'), ms);
+    });
+    let outcome;
+    try {
+      outcome = await Promise.race([
+        window.READY.then(() => '__ready__', err => '__reject__:' + String((err && err.message) || err)),
+        timeout,
+      ]);
+    } catch (err) {
+      return { ok: false, reason: 'window.READY threw: ' + String((err && err.message) || err) };
+    } finally {
+      clearTimeout(timer);
+    }
+    if (outcome === '__timeout__') {
+      return { ok: false, reason: `window.READY did not settle within ${ms} ms` };
+    }
+    if (String(outcome).startsWith('__reject__')) {
+      return { ok: false, reason: 'window.READY rejected: ' + String(outcome).slice('__reject__:'.length) };
+    }
+    const ok = typeof window.seek === 'function' && !!window.__ENGINE_DEBUG &&
+      !!window.FILM && window.__ENGINE_DEBUG.film === window.FILM;
+    return ok ? { ok: true } : { ok: false, reason: 'engine ready check failed: seek, FILM or __ENGINE_DEBUG is missing' };
+  }, READY_TIMEOUT_MS);
+  if (!state.ok) {
+    throw new Error(`Engine did not become ready: ${state.reason}`);
+  }
+}
+
+let server = null;
+let browser = null;
+let finished = false;
+
+async function shutdown() {
   try {
+    if (browser) await withTimeout(browser.close().catch(() => {}), 10000);
+  } catch (err) { /* ignore close errors during shutdown */ }
+  browser = null;
+  try {
+    if (server) {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      await withTimeout(new Promise(resolve => server.close(() => resolve())), 5000);
+    }
+  } catch (err) { /* ignore close errors during shutdown */ }
+  server = null;
+}
+
+const watchdog = setTimeout(() => {
+  if (finished) return;
+  finished = true;
+  const msg = `CHECK_RENDER_TIMEOUT: check_render.cjs did not finish within ${OVERALL_TIMEOUT_MS} ms. Closing the browser and local server.`;
+  try { fs.writeSync(2, msg + '\n'); } catch (err) { console.error(msg); }
+  shutdown().finally(() => process.exit(1));
+}, OVERALL_TIMEOUT_MS);
+
+(async () => {
+  try {
+    server = await startServer();
+    const port = server.address().port;
+    browser = await chromium.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-timer-throttling'],
+    });
     const page = await browser.newPage({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
-    await page.goto(`http://127.0.0.1:${port}/index.html?render=1&bake=1`, { waitUntil: 'load' });
-    await page.waitForFunction(() => window.READY && window.FILM && window.__ENGINE_DEBUG, null, { timeout: 120000 });
-    await page.evaluate(() => window.READY);
+    page.on('pageerror', err => console.error('PAGE_ERROR=' + String((err && err.message) || err)));
+    await page.goto(`http://127.0.0.1:${port}/index.html?render=1&bake=1`, { waitUntil: 'load', timeout: LOAD_TIMEOUT_MS });
+    await waitForReady(page);
     const result = await page.evaluate(async () => {
       const dbg = window.__ENGINE_DEBUG;
       const F = dbg.film, safe = dbg.safe, W = dbg.width, H = dbg.height;
@@ -156,6 +241,11 @@ function startServer() {
     console.log(`FRAMES_SAMPLED=${result.sampled}`);
     if (failed) process.exitCode = 1;
   } finally {
-    await browser.close();
+    finished = true;
+    clearTimeout(watchdog);
+    await shutdown();
   }
-})().catch(err => { console.error(err); process.exitCode = 1; });
+})().catch(err => {
+  console.error('CHECK_RENDER_FAILED: ' + String((err && err.stack) || err));
+  process.exitCode = 1;
+});
