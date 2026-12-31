@@ -52,7 +52,7 @@ jobs:
         run: |
           ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -of json out/pullup-10s.mp4 > out/clip-ffprobe.json
           ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,nb_frames -of json out/probe-65s.mp4 > out/probe-ffprobe.json
-          cat out/clip.stats.json out/probe-65s.stats.json
+          cat out/pullup-10s.stats.json out/probe-65s.stats.json
       - name: Upload proof artifacts
         uses: actions/upload-artifact@v4
         with:
