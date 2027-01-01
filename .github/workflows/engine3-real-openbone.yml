@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/engine3-real-openbone.yml'
       - 'backend/app/engine3/openbone/real_job_proof.py'
+      - 'backend/app/engine3/openbone/scene_proof.py'
 
 permissions:
   contents: read
@@ -29,7 +30,7 @@ jobs:
       # OpenBone is switched on only for this proof job; the app default stays animeStudio.
       ENGINE3_RENDERER: openbone
       ENGINE3_ANIME_WORKERS: "4"
-      E3_NICHE: "money, mindset and psychology"
+      E3_NICHE: "fitness discipline and money: a construction crew that trains with pull-ups before digging"
       E3_VIDEO_TYPE: "money truth"
     steps:
       - uses: actions/checkout@v4
@@ -62,12 +63,12 @@ jobs:
       - name: Download fallback Piper voice (only used if Chatterbox fails)
         working-directory: backend
         run: python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
-      - name: Run real Engine 3 job proof (writer + Chatterbox + OpenBone medium/veryfast + animeStudio)
+      - name: Run real Engine 3 job proof (pull-up + crowd script, Chatterbox, OpenBone medium/veryfast + animeStudio)
         working-directory: backend
         run: |
           set -o pipefail
           mkdir -p ../step3-openbone-out
-          python app/engine3/openbone/real_job_proof.py 2>&1 | tee ../step3-openbone-out/run.log
+          python app/engine3/openbone/scene_proof.py 2>&1 | tee ../step3-openbone-out/run.log
       - name: Upload Step 3 artifacts (MP4s, contact sheet, beat sheet, stills, timings, script)
         if: always()
         uses: actions/upload-artifact@v4
