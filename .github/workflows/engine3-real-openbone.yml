@@ -80,5 +80,5 @@ jobs:
             step3-openbone-out/*.log
             step3-openbone-out/stills-5s/
             step3-openbone-out/stills-beats/
-          if-no-files-found: warning
+          if-no-files-found: warn
           retention-days: 30

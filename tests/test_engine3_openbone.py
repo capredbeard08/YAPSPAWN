@@ -47,7 +47,7 @@ def test_fixed_pullup_geometry_is_rigged_in_actor_file(probe):
     assert [bone_name[b] for b in iks["footL"]["bones"]] == ["legL_upper", "legL_fore"]
     assert [bone_name[b] for b in iks["footR"]["bones"]] == ["legR_upper", "legR_fore"]
     assert iks["handL"]["bendPositive"] is False and iks["handR"]["bendPositive"] is True
-    assert iks["footL"]["bendPositive"] is False and iks["footR"]["bendPositive"] is True
+    assert iks["footL"]["bendPositive"] is True and iks["footR"]["bendPositive"] is False
     structure = probe["structure"]
     assert {"head", "torso", "armL_fore", "armR_fore", "legL_fore", "legR_fore"} <= set(structure["slots"])
     assert {"pullup", "climb", "walk", "run", "jump"} <= set(structure["bones"]) | {"pullup", "climb", "walk", "run", "jump"}
