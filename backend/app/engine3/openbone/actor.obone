@@ -12,7 +12,7 @@
   "skeleton": {
     "bones": [
       {
-        "id": "bone_1hlcs01",
+        "id": "bone_3sgot01",
         "name": "root",
         "parent": null,
         "length": 0,
@@ -26,9 +26,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_syukp02",
+        "id": "bone_qk9ng02",
         "name": "hips",
-        "parent": "bone_1hlcs01",
+        "parent": "bone_3sgot01",
         "length": 20,
         "x": 0,
         "y": 190,
@@ -40,9 +40,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_ac5iw03",
+        "id": "bone_dufrq03",
         "name": "spine",
-        "parent": "bone_syukp02",
+        "parent": "bone_qk9ng02",
         "length": 120,
         "x": 20,
         "y": 0,
@@ -54,9 +54,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_vqfz004",
+        "id": "bone_jayob04",
         "name": "head",
-        "parent": "bone_ac5iw03",
+        "parent": "bone_dufrq03",
         "length": 100,
         "x": 120,
         "y": 0,
@@ -68,9 +68,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_5v79m05",
+        "id": "bone_sn0av05",
         "name": "armL_upper",
-        "parent": "bone_ac5iw03",
+        "parent": "bone_dufrq03",
         "length": 77.6659513557904,
         "x": 108,
         "y": 30,
@@ -82,9 +82,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_jahqe06",
+        "id": "bone_i860w06",
         "name": "armL_fore",
-        "parent": "bone_5v79m05",
+        "parent": "bone_sn0av05",
         "length": 78.40918313565064,
         "x": 77.6659513557904,
         "y": 0,
@@ -96,9 +96,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_2rcmr07",
+        "id": "bone_21ivb07",
         "name": "armR_upper",
-        "parent": "bone_ac5iw03",
+        "parent": "bone_dufrq03",
         "length": 77.6659513557904,
         "x": 108,
         "y": -30,
@@ -110,9 +110,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_aco9w08",
+        "id": "bone_imvj108",
         "name": "armR_fore",
-        "parent": "bone_2rcmr07",
+        "parent": "bone_21ivb07",
         "length": 78.40918313565064,
         "x": 77.6659513557904,
         "y": 0,
@@ -124,9 +124,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_o8sdk09",
+        "id": "bone_d645z09",
         "name": "legL_upper",
-        "parent": "bone_syukp02",
+        "parent": "bone_qk9ng02",
         "length": 90.08884503644165,
         "x": 0,
         "y": 16,
@@ -138,9 +138,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_prunx0a",
+        "id": "bone_9ve0e0a",
         "name": "legL_fore",
-        "parent": "bone_o8sdk09",
+        "parent": "bone_d645z09",
         "length": 92.02173656261874,
         "x": 90.08884503644165,
         "y": 0,
@@ -152,9 +152,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_ogtvo0b",
+        "id": "bone_homdu0b",
         "name": "legR_upper",
-        "parent": "bone_syukp02",
+        "parent": "bone_qk9ng02",
         "length": 90.08884503644165,
         "x": 0,
         "y": -16,
@@ -166,9 +166,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_ucj9j0c",
+        "id": "bone_hr2il0c",
         "name": "legR_fore",
-        "parent": "bone_ogtvo0b",
+        "parent": "bone_homdu0b",
         "length": 92.02173656261874,
         "x": 90.08884503644165,
         "y": 0,
@@ -180,9 +180,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_xqe4f0d",
+        "id": "bone_b50zg0d",
         "name": "target_handL",
-        "parent": "bone_1hlcs01",
+        "parent": "bone_3sgot01",
         "length": 0,
         "x": -54,
         "y": 164,
@@ -194,9 +194,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_hqjr80e",
+        "id": "bone_w6qci0e",
         "name": "target_handR",
-        "parent": "bone_1hlcs01",
+        "parent": "bone_3sgot01",
         "length": 0,
         "x": 54,
         "y": 164,
@@ -208,9 +208,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_bkabu0f",
+        "id": "bone_ui0r30f",
         "name": "target_footL",
-        "parent": "bone_1hlcs01",
+        "parent": "bone_3sgot01",
         "length": 0,
         "x": -18,
         "y": 8,
@@ -222,9 +222,9 @@
         "inherit": "normal"
       },
       {
-        "id": "bone_qa49h0g",
+        "id": "bone_s9yw60g",
         "name": "target_footR",
-        "parent": "bone_1hlcs01",
+        "parent": "bone_3sgot01",
         "length": 0,
         "x": 18,
         "y": 8,
@@ -238,105 +238,105 @@
     ],
     "slots": [
       {
-        "id": "slot_h25s10l",
+        "id": "slot_qkqqb0l",
         "name": "armL_upper",
-        "bone": "bone_5v79m05",
+        "bone": "bone_sn0av05",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_9rnqb0m",
+        "id": "slot_2dm7z0m",
         "name": "armL_fore",
-        "bone": "bone_jahqe06",
+        "bone": "bone_i860w06",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_j0er60n",
+        "id": "slot_0mtyi0n",
         "name": "legL_upper",
-        "bone": "bone_o8sdk09",
+        "bone": "bone_d645z09",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_qgazw0o",
+        "id": "slot_saka80o",
         "name": "legL_fore",
-        "bone": "bone_prunx0a",
+        "bone": "bone_9ve0e0a",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_bek2l0p",
+        "id": "slot_zp6m80p",
         "name": "legR_upper",
-        "bone": "bone_ogtvo0b",
+        "bone": "bone_homdu0b",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_pmylz0q",
+        "id": "slot_05g6l0q",
         "name": "legR_fore",
-        "bone": "bone_ucj9j0c",
+        "bone": "bone_hr2il0c",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_kczgx0r",
+        "id": "slot_mvn0e0r",
         "name": "torso",
-        "bone": "bone_ac5iw03",
+        "bone": "bone_dufrq03",
         "color": "#ffffff",
         "attachment": "torso",
         "blend": "normal"
       },
       {
-        "id": "slot_hv6u80s",
+        "id": "slot_858a50s",
         "name": "armR_upper",
-        "bone": "bone_2rcmr07",
+        "bone": "bone_21ivb07",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_3k5bi0t",
+        "id": "slot_itpc80t",
         "name": "armR_fore",
-        "bone": "bone_aco9w08",
+        "bone": "bone_imvj108",
         "color": "#ffffff",
         "attachment": "limb",
         "blend": "normal"
       },
       {
-        "id": "slot_w220t0u",
+        "id": "slot_3ne0z0u",
         "name": "head",
-        "bone": "bone_vqfz004",
+        "bone": "bone_jayob04",
         "color": "#ffffff",
         "attachment": "head",
         "blend": "normal"
       },
       {
-        "id": "slot_4u4wi0v",
+        "id": "slot_7qtwp0v",
         "name": "eyeL",
-        "bone": "bone_vqfz004",
+        "bone": "bone_jayob04",
         "color": "#ffffff",
         "attachment": "eye",
         "blend": "normal"
       },
       {
-        "id": "slot_2c4sq0w",
+        "id": "slot_yr4u60w",
         "name": "eyeR",
-        "bone": "bone_vqfz004",
+        "bone": "bone_jayob04",
         "color": "#ffffff",
         "attachment": "eye",
         "blend": "normal"
       },
       {
-        "id": "slot_5c0w30x",
+        "id": "slot_11h5q0x",
         "name": "mouth",
-        "bone": "bone_vqfz004",
+        "bone": "bone_jayob04",
         "color": "#ffffff",
         "attachment": "mouth",
         "blend": "normal"
@@ -347,7 +347,7 @@
         "id": "skin_default",
         "name": "default",
         "attachments": {
-          "slot_h25s10l": {
+          "slot_qkqqb0l": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -361,7 +361,7 @@
               "fill": "#B8B8B8"
             }
           },
-          "slot_9rnqb0m": {
+          "slot_2dm7z0m": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -375,7 +375,7 @@
               "fill": "#B8B8B8"
             }
           },
-          "slot_j0er60n": {
+          "slot_0mtyi0n": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -389,7 +389,7 @@
               "fill": "#B8B8B8"
             }
           },
-          "slot_qgazw0o": {
+          "slot_saka80o": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -403,7 +403,7 @@
               "fill": "#B8B8B8"
             }
           },
-          "slot_bek2l0p": {
+          "slot_zp6m80p": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -417,7 +417,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_pmylz0q": {
+          "slot_05g6l0q": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -431,7 +431,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_kczgx0r": {
+          "slot_mvn0e0r": {
             "torso": {
               "type": "shape",
               "name": "torso",
@@ -445,7 +445,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_hv6u80s": {
+          "slot_858a50s": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -459,7 +459,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_3k5bi0t": {
+          "slot_itpc80t": {
             "limb": {
               "type": "shape",
               "name": "limb",
@@ -473,7 +473,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_w220t0u": {
+          "slot_3ne0z0u": {
             "head": {
               "type": "shape",
               "name": "head",
@@ -489,7 +489,7 @@
               "strokeWidth": 10
             }
           },
-          "slot_4u4wi0v": {
+          "slot_7qtwp0v": {
             "eye": {
               "type": "shape",
               "name": "eye",
@@ -503,7 +503,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_2c4sq0w": {
+          "slot_yr4u60w": {
             "eye": {
               "type": "shape",
               "name": "eye",
@@ -517,7 +517,7 @@
               "fill": "#F5F5F5"
             }
           },
-          "slot_5c0w30x": {
+          "slot_11h5q0x": {
             "mouth": {
               "type": "shape",
               "name": "mouth",
@@ -536,13 +536,13 @@
     ],
     "ik": [
       {
-        "id": "ik_fx7i70h",
+        "id": "ik_eh4mn0h",
         "name": "handL",
         "bones": [
-          "bone_5v79m05",
-          "bone_jahqe06"
+          "bone_sn0av05",
+          "bone_i860w06"
         ],
-        "target": "bone_xqe4f0d",
+        "target": "bone_b50zg0d",
         "mix": 1,
         "bendPositive": false,
         "softness": 0,
@@ -550,13 +550,13 @@
         "compress": false
       },
       {
-        "id": "ik_3dlob0i",
+        "id": "ik_y5phz0i",
         "name": "handR",
         "bones": [
-          "bone_2rcmr07",
-          "bone_aco9w08"
+          "bone_21ivb07",
+          "bone_imvj108"
         ],
-        "target": "bone_hqjr80e",
+        "target": "bone_w6qci0e",
         "mix": 1,
         "bendPositive": true,
         "softness": 0,
@@ -564,29 +564,29 @@
         "compress": false
       },
       {
-        "id": "ik_qpa3p0j",
+        "id": "ik_858gr0j",
         "name": "footL",
         "bones": [
-          "bone_o8sdk09",
-          "bone_prunx0a"
+          "bone_d645z09",
+          "bone_9ve0e0a"
         ],
-        "target": "bone_bkabu0f",
+        "target": "bone_ui0r30f",
         "mix": 1,
-        "bendPositive": false,
+        "bendPositive": true,
         "softness": 0,
         "stretch": false,
         "compress": false
       },
       {
-        "id": "ik_a1sd00k",
+        "id": "ik_knphd0k",
         "name": "footR",
         "bones": [
-          "bone_ogtvo0b",
-          "bone_ucj9j0c"
+          "bone_homdu0b",
+          "bone_hr2il0c"
         ],
-        "target": "bone_qa49h0g",
+        "target": "bone_s9yw60g",
         "mix": 1,
-        "bendPositive": true,
+        "bendPositive": false,
         "softness": 0,
         "stretch": false,
         "compress": false
@@ -596,9 +596,9 @@
     "path": [],
     "physics": [
       {
-        "id": "phys_xa8l20y",
+        "id": "phys_75l9a0y",
         "name": "head_follow",
-        "bone": "bone_vqfz004",
+        "bone": "bone_jayob04",
         "x": 0,
         "y": 0,
         "rotate": 0.12,
