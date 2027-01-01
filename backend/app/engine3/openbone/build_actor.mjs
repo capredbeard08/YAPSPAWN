@@ -77,7 +77,7 @@ for (const [name, p] of [
 
 // IK constraints. Direction signs are corrected after the geometry check below.
 // Checked with check_ik.mjs: left arm bends negative, right arm positive; legs rest aligned.
-const bends = { handL: false, handR: true, footL: false, footR: true };
+const bends = { handL: false, handR: true, footL: true, footR: false };
 store.apply("addIkConstraint", { name: "handL", bones: ["armL_upper", "armL_fore"], target: "target_handL", mix: 1, bendPositive: bends.handL });
 store.apply("addIkConstraint", { name: "handR", bones: ["armR_upper", "armR_fore"], target: "target_handR", mix: 1, bendPositive: bends.handR });
 store.apply("addIkConstraint", { name: "footL", bones: ["legL_upper", "legL_fore"], target: "target_footL", mix: 1, bendPositive: bends.footL });

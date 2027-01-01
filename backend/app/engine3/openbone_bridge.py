@@ -85,7 +85,7 @@ def render_animation(*, timed_beats: list[dict], chunks: list[tuple[float, float
     ff = Path(ffmpeg)
     env["PATH"] = str(ff.parent) + os.pathsep + env.get("PATH", "")
     cmd = [node, str(RENDERER), "--plan", str(plan_path), "--out", str(out_path),
-           "--audio", str(mix_path), "--preset", preset or os.environ.get("ENGINE3_OPENBONE_PRESET", "veryfast")]
+           "--audio", str(mix_path), "--preset", preset or os.environ.get("ENGINE3_OPENBONE_PRESET", "medium")]
     t0 = time.monotonic()
     proc = subprocess.run(cmd, cwd=str(work), env=env, capture_output=True, text=True)
     seconds = round(time.monotonic() - t0, 2)
