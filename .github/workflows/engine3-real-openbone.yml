@@ -1,0 +1,84 @@
+name: Engine 3 OpenBone real job (Step 3)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/engine3-openbone]
+    paths:
+      - '.github/workflows/engine3-real-openbone.yml'
+      - 'backend/app/engine3/openbone/real_job_proof.py'
+
+permissions:
+  contents: read
+
+jobs:
+  real-job:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # Reads GEMINI_API_KEY, CEREBRAS_API_KEY and GROQ_API_KEY from this environment.
+    environment: feature/syncral-google-device-auth
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      ENGINE3_HANDLE: ${{ secrets.ENGINE3_HANDLE }}
+      STICK_VOICE_DIR: /tmp/voices
+      STICK_TTS: chatterbox
+      STICK_TTS_MODEL: nano
+      STICK_TTS_DEVICE: cpu
+      # OpenBone is switched on only for this proof job; the app default stays animeStudio.
+      ENGINE3_RENDERER: openbone
+      ENGINE3_ANIME_WORKERS: "4"
+      E3_NICHE: "money, mindset and psychology"
+      E3_VIDEO_TYPE: "money truth"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-media.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install FFmpeg, fonts, fontconfig and espeak-ng
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fontconfig espeak-ng
+      - name: Install animeStudio dependencies (same-script baseline)
+        run: npm ci --prefix backend/app/engine3/anime --no-audit --no-fund
+      - name: Install OpenBone dependencies
+        run: npm ci --prefix backend/app/engine3/openbone --no-audit --no-fund
+      - name: Install media worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.6.0" "torchaudio==2.6.0"
+          python -m pip install -r backend/requirements-media.txt
+      - name: Warm up Chatterbox voice (must be real chatterbox, not fallback)
+        working-directory: backend
+        run: python -c "import sys; from app.engine3 import voice; ok = voice.warmup(); print('voice provider:', voice.provider(), 'model:', voice.chatterbox_model(), 'warmup:', ok); sys.exit(0 if ok else 1)"
+      - name: Download fallback Piper voice (only used if Chatterbox fails)
+        working-directory: backend
+        run: python -c "from app.engine3 import engine; path = engine.ensure_voice(); assert path, 'Piper voice download failed'; print('voice:', path)"
+      - name: Run real Engine 3 job proof (writer + Chatterbox + OpenBone medium/veryfast + animeStudio)
+        working-directory: backend
+        run: |
+          set -o pipefail
+          mkdir -p ../step3-openbone-out
+          python app/engine3/openbone/real_job_proof.py 2>&1 | tee ../step3-openbone-out/run.log
+      - name: Upload Step 3 artifacts (MP4s, contact sheet, beat sheet, stills, timings, script)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine3-openbone-step3
+          path: |
+            step3-openbone-out/*.mp4
+            step3-openbone-out/*.png
+            step3-openbone-out/*.json
+            step3-openbone-out/*.log
+            step3-openbone-out/stills-5s/
+            step3-openbone-out/stills-beats/
+          if-no-files-found: warning
+          retention-days: 30
