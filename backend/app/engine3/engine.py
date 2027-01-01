@@ -365,24 +365,39 @@ def render(sc, out, seed=0, keep_work=False):
             for (st, du, sent, fn) in beats: f.write(f"[{st:5.1f}s] {sent}\n")
 
     handle = getattr(sc, "HANDLE", "") or ""
-    # 3) Anime path (animeStudio `toon video` on the whole script). Falls back to Pillow on any problem.
+    # 3) Animation path. OpenBone is opt-in (ENGINE3_RENDERER=openbone); the
+    # default stays animeStudio. Any OpenBone failure falls back to animeStudio,
+    # and an animeStudio failure falls back to Pillow, so a batch never dies.
     global LAST_RENDER_STATS
     anim_stats = None
+    openbone_stats = None
     renderer = os.environ.get("ENGINE3_RENDERER", "anime").strip().lower()
-    if renderer not in ("pillow", "old", "0", "false", "no"):
+    timed = []
+    for i, (st, du, sent, fn) in enumerate(beats):
+        entry = sc.BEATS[i]
+        meta = entry[2] if len(entry) > 2 and isinstance(entry[2], dict) else {}
+        end = beats[i + 1][0] if i + 1 < len(beats) else total
+        timed.append({"sentence": sent, "start": st, "end": end, "scene": meta.get("scene"),
+                      "args": meta.get("args") or {}, "action": meta.get("action"), "actors": meta.get("actors")})
+    try:
+        workers = int(os.environ.get("ENGINE3_ANIME_WORKERS", "4") or 4)
+    except ValueError:
+        workers = 4
+    if renderer == "openbone":
+        try:
+            from . import openbone_bridge
+            openbone_stats = openbone_bridge.render_animation(
+                timed_beats=timed, chunks=chunks, total=total, title=sc.TITLE, subtitle=sc.SUBTITLE,
+                handle=handle, work=work, out_path=out, mix_path=os.path.join(work, "mix.wav"),
+                ffmpeg=os.environ.get("FFMPEG_BIN", "ffmpeg"), workers=workers,
+            )
+            anim_stats = openbone_stats
+        except Exception as exc:
+            anim_stats = None
+            logger.warning("Engine 3 OpenBone path failed (%s: %s); falling back to animeStudio", type(exc).__name__, exc)
+    if anim_stats is None and renderer not in ("pillow", "old", "0", "false", "no"):
         try:
             from . import anime
-            timed = []
-            for i, (st, du, sent, fn) in enumerate(beats):
-                entry = sc.BEATS[i]
-                meta = entry[2] if len(entry) > 2 and isinstance(entry[2], dict) else {}
-                end = beats[i + 1][0] if i + 1 < len(beats) else total
-                timed.append({"sentence": sent, "start": st, "end": end, "scene": meta.get("scene"),
-                              "args": meta.get("args") or {}, "action": meta.get("action"), "actors": meta.get("actors")})
-            try:
-                workers = int(os.environ.get("ENGINE3_ANIME_WORKERS", "4") or 4)
-            except ValueError:
-                workers = 4
             anim_stats = anime.render_animation(
                 timed_beats=timed, chunks=chunks, total=total, title=sc.TITLE, subtitle=sc.SUBTITLE,
                 handle=handle, work=work, out_path=out, mix_path=os.path.join(work, "mix.wav"),
@@ -394,6 +409,8 @@ def render(sc, out, seed=0, keep_work=False):
     LAST_RENDER_STATS = {
         "voice": voice_used, "silent": silent, "beats": len(beats), "total": round(total, 2),
         "audio_seconds": round(len(voice) / sr, 2), "captions": len(chunks), "anime": anim_stats,
+        "openbone": openbone_stats,
+        "renderer": "openbone" if openbone_stats is not None else ("anime" if anim_stats is not None else "pillow"),
     }
     try:
         with open(base + ".stats.json", "w") as f:
