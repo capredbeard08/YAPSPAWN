@@ -18,12 +18,13 @@ export function layoutFor(scene, n, baseCount = n) {
   if (CROWD_SCENES.has(scene)) {
     // Main figure(s) in front, small background crowd behind and to the sides.
     const mainCount = Math.min(2, Math.max(1, baseCount));
-    const xsMain = mainCount === 1 ? [540] : [390, 690];
+    const xsMain = mainCount === 1 ? [540] : [405, 675];
     const out = [];
     for (let i = 0; i < mainCount; i++) out.push({ x: xsMain[i], y: 1508, scale: mainCount === 1 ? 1.08 : 0.92, crowd: false });
-    const crowdXs = [120, 250, 830, 960];
+    // Keep every crowd figure inside the frame and clear of the main figure(s).
+    const crowdXs = [80, 200, 880, 1000];
     for (let i = mainCount; i < n; i++) {
-      out.push({ x: crowdXs[(i - mainCount) % crowdXs.length], y: 1512, scale: 0.46, crowd: true });
+      out.push({ x: crowdXs[(i - mainCount) % crowdXs.length], y: 1512, scale: 0.42, crowd: true });
     }
     return out;
   }
@@ -99,6 +100,7 @@ export function buildTimeline(plan) {
   for (const beat of plan.beats) {
     const idx = beat.index ?? plan.beats.indexOf(beat);
     const specs = specsByIndex[idx] || expandBeat(beat, idx);
+    const crowdBeat = CROWD_SCENES.has(String(beat.scene || ""));
     const f0 = Math.max(0, Math.ceil((beat.start - 1e-9) * fps));
     const f1 = Math.min(frames, Math.ceil((beat.end - 1e-9) * fps));
     for (let f = f0; f < f1; f++) {
@@ -122,7 +124,13 @@ export function buildTimeline(plan) {
           st.blendFrom = null; st.blendT = 0;
           st.beatIndex = idx;
         } else {
-          if (newBeat && layoutDiff(st.layout, targetLayout)) {
+          if (newBeat && crowdBeat) {
+            // Enter a crowd scene directly in its final slots. Sliding old slot
+            // layouts across a crowd makes figures overlap at the beat start.
+            st.layout = { ...targetLayout };
+            st.targetLayout = { ...targetLayout };
+            st.layoutFrom = null; st.layoutT = 0;
+          } else if (newBeat && layoutDiff(st.layout, targetLayout)) {
             st.layoutFrom = { ...st.layout };
             st.targetLayout = { ...targetLayout };
             st.layoutT = 0;
@@ -132,7 +140,9 @@ export function buildTimeline(plan) {
               st.elapsed += dt; // continue the move across the beat boundary
               st.blendFrom = null; st.blendT = 0;
             } else {
-              st.blendFrom = { ...st.pose };
+              // A pull-up beat starts with hands already locked on the bar.
+              // Never blend the hands in from the previous beat's free pose.
+              st.blendFrom = spec.action === "pullup" ? null : { ...st.pose };
               st.blendT = 0;
               st.elapsed = localT;
               st.action = spec.action;
