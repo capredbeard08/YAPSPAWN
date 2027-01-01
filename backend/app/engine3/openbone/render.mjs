@@ -384,7 +384,7 @@ async function main() {
   }
 
   const frames = plan.frames || Math.round(plan.duration * plan.fps);
-  const preset = args.preset || "veryfast";
+  const preset = args.preset || "medium";
   const ffArgs = [
     "-v", "error", "-y",
     "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "-",
