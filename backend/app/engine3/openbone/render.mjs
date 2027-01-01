@@ -1,7 +1,7 @@
-// Engine 3 OpenBone proof renderer (Step 0).
+// Engine 3 OpenBone renderer (Step 1/2).
 // Usage:
-//   node render.mjs --plan probe_plan.json --out out/probe.mp4 [--audio out/voice.wav]
-//   node render.mjs --clip --out out/pullup-10s.mp4 [--audio out/voice.wav]
+//   node render.mjs --plan probe_plan.json --out out/probe.mp4 [--audio out/voice.m4a]
+//   node render.mjs --clip --out out/pullup-10s.mp4 [--audio out/voice.m4a]
 //   node render.mjs --plan probe_plan.json --still 5.2 --out out/frame.png
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -12,7 +12,8 @@ import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { parseDocument } from "@openbone/core";
 import { Skeleton } from "@openbone/runtime";
 import { CanvasRenderer } from "@openbone/render-canvas";
-import { ease, pullupRoot, PULLUP } from "./motion.mjs";
+import { PULLUP } from "./actions.mjs";
+import { buildTimeline, activeBeat, MAX_FIGURES } from "./timeline.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const W = 1080, H = 1920, FPS = 30;
@@ -27,80 +28,47 @@ GlobalFonts.registerFromPath(path.resolve(HERE, "../anime/fonts/DejaVuSans.ttf")
 const actorDoc = parseDocument(new Uint8Array(readFileSync(path.join(HERE, "actor.obone"))));
 const renderCtx = { ctx: null, renderer: null, canvas: null };
 const skeletons = [];
+const staticCache = { plan: null, canvas: null };
+const captionCache = { key: null, canvas: null };
 
-// ---------------------------------------------------------------------------
-// OpenBone pose helpers
-// ---------------------------------------------------------------------------
-const REST = {
-  handL: [-54, 164], handR: [54, 164],
-  footL: [-18, 8], footR: [18, 8],
-};
-
-function channelAt(actor, ch, localT) {
-  const list = actor.tracks?.[ch] || [];
-  let active = null;
-  for (const tw of list) {
-    if (localT >= tw[0]) active = tw;
-    else break;
+// Background and title chrome do not change between frames. Render them once
+// into an offscreen layer, then blit that layer for each frame.
+function drawStatic(ctx, plan) {
+  if (staticCache.plan !== plan || !staticCache.canvas) {
+    const layer = createCanvas(W, H);
+    const lctx = layer.getContext("2d");
+    drawBackground(lctx);
+    drawChrome(lctx, plan);
+    staticCache.plan = plan;
+    staticCache.canvas = layer;
   }
-  if (!active) return Number(actor.initial?.[ch] ?? 0);
-  const [t0, dur, v0, v1, e] = active;
-  const p = Math.max(0, Math.min(1, (localT - t0) / Math.max(0.001, dur)));
-  return v0 + (v1 - v0) * ease(e, p);
+  ctx.drawImage(staticCache.canvas, 0, 0);
 }
 
-function setTarget(sk, name, absX, absY, rootX, rootUp) {
-  const b = sk.findBone(name);
-  b.x = absX - rootX;
-  b.y = absY - rootUp;
-}
-
-function setMix(sk, id, mix) {
-  const v = sk.constraintValues.get(id);
-  if (v) v.mix = mix;
-}
-
-function poseActor(sk, actor, localT, dur, idx, clip) {
+// ---------------------------------------------------------------------------
+// OpenBone pose solver
+// ---------------------------------------------------------------------------
+function poseActor(sk, actorFrame, rootX, rootY) {
   sk.setToSetupPose();
   const headPhysics = sk.constraintValues.get("head_follow");
   if (headPhysics) headPhysics.mix = 0;
+  const pose = actorFrame.pose;
   const root = sk.findBone("root"), hips = sk.findBone("hips");
   const spine = sk.findBone("spine"), head = sk.findBone("head");
-
-  if (actor.action === "pullup") {
-    const rootUp = pullupRoot(localT, dur, idx, clip);
-    root.x = 0;
-    root.y = rootUp;
-    spine.rotation = 0;
-    head.rotation = 0;
-    hips.rotation = 90;
-    // Hands lock to the bar in character space: target children of root
-    // subtract the root height, so their world point never moves.
-    setTarget(sk, "target_handL", -PULLUP.gripX, PULLUP.barY, 0, rootUp);
-    setTarget(sk, "target_handR", PULLUP.gripX, PULLUP.barY, 0, rootUp);
-    setMix(sk, "handL", 1);
-    setMix(sk, "handR", 1);
-    setMix(sk, "footL", 0);
-    setMix(sk, "footR", 0);
-  } else {
-    const rootX = channelAt(actor, "bones.root.x", localT);
-    const rootUp = -channelAt(actor, "bones.root.y", localT);
-    root.x = rootX;
-    root.y = rootUp;
-    hips.rotation = 90;
-    spine.rotation = -channelAt(actor, "bones.spine.rotation", localT);
-    head.rotation = -channelAt(actor, "bones.head.rotation", localT);
-
-    for (const side of ["L", "R"]) {
-      const handX = REST["hand" + side][0] + channelAt(actor, `ik.hand${side}.x`, localT);
-      const handY = REST["hand" + side][1] - channelAt(actor, `ik.hand${side}.y`, localT);
-      setTarget(sk, "target_hand" + side, handX, handY, rootX, rootUp);
-      const footX = REST["foot" + side][0] + channelAt(actor, `ik.foot${side}.x`, localT);
-      const footY = REST["foot" + side][1] - channelAt(actor, `ik.foot${side}.y`, localT);
-      setTarget(sk, "target_foot" + side, footX, footY, rootX, rootUp);
-      setMix(sk, "hand" + side, Math.max(0, Math.min(1, channelAt(actor, `ik.hand${side}.mix`, localT))));
-      setMix(sk, "foot" + side, Math.max(0, Math.min(1, channelAt(actor, `ik.foot${side}.mix`, localT))));
-    }
+  root.x = pose.rootX;
+  root.y = pose.rootUp;
+  hips.rotation = pose.hipsRot;
+  spine.rotation = pose.spineRot;
+  head.rotation = pose.headRot;
+  for (const [name, x, y] of [
+    ["target_handL", pose.handL[0], pose.handL[1]],
+    ["target_handR", pose.handR[0], pose.handR[1]],
+    ["target_footL", pose.footL[0], pose.footL[1]],
+    ["target_footR", pose.footR[0], pose.footR[1]],
+  ]) {
+    const b = sk.findBone(name);
+    b.x = x - pose.rootX;
+    b.y = y - pose.rootUp;
   }
   sk.update(0);
   sk.updateWorldTransform();
@@ -205,7 +173,7 @@ function drawBackground(ctx) {
   ctx.globalAlpha = 1;
 }
 
-function drawRack(ctx, actor, beat) {
+function drawRack(ctx, actor) {
   const by = actor.y - PULLUP.barY * actor.scale;
   const half = (PULLUP.gripX + 62) * actor.scale;
   const px = (PULLUP.gripX + 48) * actor.scale;
@@ -218,14 +186,12 @@ function drawRack(ctx, actor, beat) {
   ctx.fill();
 }
 
-function drawProps(ctx, beat, t) {
-  const actions = beat.actors.map((a) => a.action);
-  const xs = beat.actors.map((a) => a.x);
-  const n = beat.actors.length;
+function drawProps(ctx, beat, t, actorFrames) {
+  const main = actorFrames.filter((a) => !a.crowd);
+  const actions = main.map((a) => a.action);
+  const n = Math.max(1, main.length);
   const has = (a) => actions.includes(a);
-  if (has("pullup")) {
-    for (const actor of beat.actors) if (actor.action === "pullup") drawRack(ctx, actor, beat);
-  }
+  for (const actor of actorFrames) if (actor.action === "pullup") drawRack(ctx, actor);
   if (has("save")) jar(ctx, n <= 2 ? 700 : 950, GROUND_Y - 8);
   if (has("money")) jar(ctx, n <= 2 ? 810 : 930, GROUND_Y - 8);
   if (has("grow")) barsChart(ctx, [170, 310, 450, 590, 730, 880], GROUND_Y, [90, 130, 175, 220, 270, 325]);
@@ -279,12 +245,13 @@ function drawChrome(ctx, plan) {
   if (plan.handle) text(ctx, String(plan.handle), 540, 1872, 28, "#8A8A8A", "normal", 900);
 }
 
-function drawBeatChrome(ctx, beat) {
+function drawBeatChrome(ctx, beat, actorFrames) {
   const header = String(beat.args?.header || "").trim();
   if (header) text(ctx, header.toUpperCase(), 540, 680, 62, YELLOW, "bold", 940, 8);
-  beat.actors.forEach((actor, k) => {
+  const main = actorFrames.filter((a) => !a.crowd);
+  main.forEach((actor) => {
     if (!actor.label) return;
-    const n = beat.actors.length;
+    const n = main.length;
     const size = n === 1 ? 42 : n === 2 ? 34 : 29;
     const maxW = n === 1 ? 420 : n === 2 ? 300 : 210;
     text(ctx, actor.label, actor.x, GROUND_Y + (n === 1 ? 46 : 30), size, WHITE, "bold", maxW, 6);
@@ -292,10 +259,20 @@ function drawBeatChrome(ctx, beat) {
 }
 
 function drawCaptions(ctx, plan, t) {
+  let active = null;
   for (const [a, b, raw] of plan.chunks || []) {
     if (t + 1e-6 < a || t >= b) continue;
-    let s = String(raw || "").trim().toUpperCase();
-    if (!s) continue;
+    const s = String(raw || "").trim().toUpperCase();
+    if (s) active = s;
+    break;
+  }
+  if (!active) return;
+  // A caption is static while it is on screen. Cache its 1080x360 band.
+  if (captionCache.key !== active || !captionCache.canvas) {
+    const layer = createCanvas(W, 360);
+    const lctx = layer.getContext("2d");
+    lctx.translate(0, -1560);
+    const s = active;
     const size = s.length <= 18 ? 68 : s.length <= 26 ? 60 : 52;
     let lines = [s];
     if (s.length > 24 && s.includes(" ")) {
@@ -308,23 +285,22 @@ function drawCaptions(ctx, plan, t) {
       lines = [words.slice(0, best).join(" "), words.slice(best).join(" ")];
     }
     const baseY = lines.length === 1 ? 1756.0 : 1722.0;
-    lines.forEach((lineTxt, i) => text(ctx, lineTxt, 540, baseY + i * (size + 4), size, YELLOW, "bold", 980, 10));
-    break;
+    lines.forEach((lineTxt, i) => text(lctx, lineTxt, 540, baseY + i * (size + 4), size, YELLOW, "bold", 980, 10));
+    captionCache.key = active;
+    captionCache.canvas = layer;
   }
+  ctx.drawImage(captionCache.canvas, 0, 1560);
 }
 
 // ---------------------------------------------------------------------------
 // Plans
 // ---------------------------------------------------------------------------
 function clipPlan() {
-  const actor = {
-    action: "pullup", label: "", x: 540, y: 1520, scale: 1.2,
-    initial: {}, tracks: {},
-  };
   return {
     mode: "clip", width: W, height: H, fps: FPS, duration: 10.0, frames: 300,
-    title: ["PULL-UP PROOF"], subtitle: "OPENBONE RIG  \u2022  STEP 0", handle: "",
-    beats: [{ index: 0, start: 0.5, end: 9.8, duration: 9.3, scene: "one", args: { header: "HANDS ON THE BAR" }, action: "pullup", actors: [actor] }],
+    title: ["PULL-UP PROOF"], subtitle: "OPENBONE RIG  \u2022  STEP 1", handle: "",
+    beats: [{ index: 0, start: 0.5, end: 9.8, duration: 9.3, scene: "one", args: { header: "HANDS ON THE BAR" },
+      action: "pullup", actors: [{ action: "pullup", label: "" }] }],
     chunks: [
       [0.7, 3.3, "HANDS LOCKED TO THE BAR"],
       [3.7, 6.4, "CHIN CLEARLY ABOVE THE BAR"],
@@ -333,40 +309,33 @@ function clipPlan() {
   };
 }
 
-function activeBeat(plan, t) {
-  for (const b of plan.beats) if (t >= b.start - 1e-6 && t < b.end - 1e-6) return b;
-  return null;
-}
-
 function ensureContext(canvas) {
   if (renderCtx.canvas === canvas) return;
   renderCtx.canvas = canvas;
   renderCtx.ctx = canvas.getContext("2d");
   renderCtx.renderer = new CanvasRenderer(renderCtx.ctx, () => null);
-  while (skeletons.length < 3) skeletons.push(new Skeleton(actorDoc));
+  while (skeletons.length < MAX_FIGURES) skeletons.push(new Skeleton(actorDoc));
 }
 
-function drawFrame(ctx, plan, t, clip) {
+function drawFrame(ctx, plan, timeline, frameIndex, t) {
   const beat = activeBeat(plan, t);
+  const frame = timeline.framesData[frameIndex] || { actors: [] };
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
-  drawBackground(ctx);
-  drawChrome(ctx, plan);
+  drawStatic(ctx, plan);
   if (beat) {
-    drawProps(ctx, beat, t);
-    const localT = Math.max(0, Math.min(beat.duration, t - beat.start));
-    beat.actors.slice(0, 3).forEach((actor, k) => {
-      const sk = skeletons[k];
-      sk.setToSetupPose();
-      sk.x = actor.x;
-      sk.y = H - actor.y;
-      sk.scaleX = actor.scale;
-      sk.scaleY = actor.scale;
-      poseActor(sk, actor, localT, beat.duration, k, clip);
+    drawProps(ctx, beat, t, frame.actors);
+    for (const actorFrame of frame.actors) {
+      const sk = skeletons[actorFrame.slot];
+      sk.x = actorFrame.x;
+      sk.y = H - actorFrame.y;
+      sk.scaleX = actorFrame.scale;
+      sk.scaleY = actorFrame.scale;
+      poseActor(sk, actorFrame);
       renderCtx.renderer.render(sk, { clear: false });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-    });
-    drawBeatChrome(ctx, beat);
+    }
+    drawBeatChrome(ctx, beat, frame.actors);
   }
   drawCaptions(ctx, plan, t);
 }
@@ -404,16 +373,18 @@ async function main() {
   const canvas = createCanvas(W, H);
   ensureContext(canvas);
   const ctx = canvas.getContext("2d");
+  const timeline = buildTimeline(plan);
 
   if (args.still !== undefined) {
-    drawFrame(ctx, plan, args.still, plan.mode === "clip");
+    const f = Math.max(0, Math.min(timeline.frames - 1, Math.floor(args.still * FPS + 1e-6)));
+    drawFrame(ctx, plan, timeline, f, f / FPS);
     writeFileSync(args.out, canvas.toBuffer("image/png"));
     console.log("still", args.still, args.out);
     return;
   }
 
   const frames = plan.frames || Math.round(plan.duration * plan.fps);
-  const preset = args.preset || "medium";
+  const preset = args.preset || "veryfast";
   const ffArgs = [
     "-v", "error", "-y",
     "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-r", String(FPS), "-i", "-",
@@ -421,8 +392,6 @@ async function main() {
     "-movflags", "+faststart", "-an", args.out,
   ];
   const enc = ffmpeg(ffArgs, "ffmpeg");
-  let ffErr = "";
-  enc.p.stderr.on("data", () => {});
   const done = new Promise((resolve, reject) => {
     enc.p.on("close", (code) => code === 0 ? resolve() : reject(new Error("ffmpeg failed " + code + ": " + enc.getErr())));
     enc.p.on("error", reject);
@@ -430,7 +399,7 @@ async function main() {
   const t0 = performance.now();
   for (let i = 0; i < frames; i++) {
     const t = i / FPS;
-    drawFrame(ctx, plan, t, plan.mode === "clip");
+    drawFrame(ctx, plan, timeline, i, t);
     const raw = canvas.data();
     if (!enc.p.stdin.write(raw)) await once(enc.p.stdin, "drain");
   }
@@ -439,7 +408,7 @@ async function main() {
   const pictureSeconds = (performance.now() - t0) / 1000;
   console.log(JSON.stringify({ mode: plan.mode, frames, picture_seconds: +pictureSeconds.toFixed(2), output: args.out, preset }));
   const statsPath = args.out.replace(/\.mp4$/i, ".stats.json");
-  const stats = { mode: plan.mode, frames, picture_seconds: +pictureSeconds.toFixed(2), preset, output: args.out };
+  const stats = { mode: plan.mode, renderer: "openbone", frames, picture_seconds: +pictureSeconds.toFixed(2), preset, output: args.out };
   writeFileSync(statsPath, JSON.stringify(stats, null, 2));
 
   if (args.audio) {
@@ -458,7 +427,7 @@ async function main() {
     const muxSeconds = (performance.now() - t1) / 1000;
     console.log(JSON.stringify({ mode: plan.mode, frames, mux_seconds: +muxSeconds.toFixed(2), full_seconds: +(pictureSeconds + muxSeconds).toFixed(2), output: args.out }));
     writeFileSync(args.out.replace(/\.mp4$/i, ".stats.json"), JSON.stringify({
-      mode: plan.mode, frames, picture_seconds: +pictureSeconds.toFixed(2),
+      mode: plan.mode, renderer: "openbone", frames, picture_seconds: +pictureSeconds.toFixed(2),
       mux_seconds: +muxSeconds.toFixed(2), full_seconds: +(pictureSeconds + muxSeconds).toFixed(2),
       preset, output: args.out,
     }, null, 2));
